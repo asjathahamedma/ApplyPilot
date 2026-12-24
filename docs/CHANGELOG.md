@@ -2,6 +2,11 @@
 
 ## 0.1.0 — Phase 12
 
+- Reordered first-run setup so users can configure an AI provider before
+  parsing a PDF resume; extracted contact and summary details now prefill the
+  editable profile fields.
+- Clarified that account sessions use ApplyPilot's separate persistent browser
+  profile and that everyday Chrome sessions are not shared.
 - Added focused backend tests for Q&A matching, hard search-scoring rules,
   no-fabrication validation, database constraints/defaults, and the existing
   pending-action safety flow.

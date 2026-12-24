@@ -5,23 +5,28 @@
 Open ApplyPilot from the installed Windows application or start the desktop
 entry point during development. Complete the setup wizard:
 
-1. Add your name, contact details, location, and professional summary.
-2. Upload a resume and review its parsed content before relying on it.
-3. Add answers to common application questions. Keep these accurate and review
+1. Upload a PDF resume. Word and RTF files can be stored, but automatic parsing
+   currently requires PDF.
+2. Optionally configure and test Groq or Gemini. A configured key is required
+   to parse the resume and prefill profile details; review the extracted values
+   and correct them before saving.
+3. Add any missing name, contact details, location, and professional summary.
+4. Add answers to common application questions. Keep these accurate and review
    them before saving.
-4. Configure job-search keywords, titles, locations, platforms, and filters.
-5. Optionally add an AI provider key or Gmail app password. Secrets are stored
-   in the operating-system credential store.
+5. Sign in to job sites in ApplyPilot's dedicated browser, then configure the
+   first search.
 
-You may skip optional AI setup. Core profile, search, and manual review
-workflows do not require an AI provider.
+AI parsing is optional. Without an AI key, enter profile details manually.
+Secrets are stored in the operating-system credential store.
 
 ## Connect job-board accounts
 
 Open **Accounts** and choose a platform to sign in in the dedicated visible
-browser. Complete login and any verification yourself. ApplyPilot does not ask
-for or store platform passwords. Do not use the dedicated profile for unrelated
-browsing.
+browser. This profile is separate from your everyday Chrome profile. Sign in
+there once; later searches reuse the saved ApplyPilot browser profile. Signing in
+to your everyday Chrome window does not share its session. Complete login and
+any verification yourself. ApplyPilot does not ask for or store platform
+passwords. Do not use the dedicated profile for unrelated browsing.
 
 ## Search and review jobs
 

@@ -11,6 +11,7 @@ from backend.app.main import create_app
 from backend.app.models import PendingAction
 from backend.app.services.login_check import (
     LoginRequiredError,
+    get_platform,
     login_check,
     require_login,
 )
@@ -199,3 +200,57 @@ def test_persistent_profile_falls_back_to_edge_and_disables_password_saving(tmp_
     profile._playwright = None
     profile._closed = True
     profile._executor.shutdown(wait=True)
+
+
+def test_login_and_search_reuse_the_same_persistent_context(tmp_path):
+    launches = []
+
+    class Page:
+        def __init__(self):
+            self.visited = []
+
+        def is_closed(self):
+            return False
+
+        def goto(self, url, **_kwargs):
+            self.visited.append(url)
+
+    class Context:
+        def __init__(self):
+            self.pages = []
+
+        def new_page(self):
+            page = Page()
+            self.pages.append(page)
+            return page
+
+        def close(self):
+            pass
+
+    context = Context()
+
+    class Chromium:
+        def launch_persistent_context(self, **_options):
+            launches.append(True)
+            return context
+
+    class Playwright:
+        chromium = Chromium()
+
+        def stop(self):
+            pass
+
+    class Searcher:
+        def search(self, browser_context, *_args, **_kwargs):
+            return browser_context
+
+    profile = PersistentBrowserProfile(tmp_path / "browser-profile")
+    profile._start_playwright = lambda: Playwright()
+
+    profile.open_login(get_platform("linkedin"))
+    result = profile.run_search(Searcher(), {}, lambda: True, page_limit=1)
+
+    assert result is context
+    assert len(launches) == 1
+    assert context.pages[0].visited
+    profile.close()

@@ -23,6 +23,7 @@ import {
   getProfile,
   getQABank,
   getSecretStatuses,
+  parseResume,
   saveProfile,
   saveQA,
   saveSecret,
@@ -34,9 +35,9 @@ import {
 
 const steps = [
   { title: "Resume", icon: CloudUpload },
+  { title: "AI providers", icon: KeyRound },
   { title: "Your profile", icon: UserRound },
   { title: "Quick answers", icon: CheckCircle2 },
-  { title: "AI providers", icon: KeyRound },
   { title: "Accounts", icon: Mail },
   { title: "First search", icon: Search },
 ];
@@ -64,6 +65,37 @@ const inputClass =
   "mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[13px] outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50";
 const labelClass = "block text-[12px] font-semibold text-slate-600";
 
+function objectValue(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function textValue(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function mapResumeToProfile(
+  current: Profile,
+  parsedData: Record<string, unknown>,
+): Profile {
+  const contact = objectValue(parsedData.contact);
+  const fillMissing = (existing: string, extracted: unknown) =>
+    existing.trim() || textValue(extracted);
+
+  return {
+    ...current,
+    full_name: fillMissing(current.full_name, contact.full_name),
+    email: fillMissing(current.email, contact.email),
+    phone: fillMissing(current.phone, contact.phone),
+    location: fillMissing(current.location, contact.location),
+    headline: fillMissing(current.headline, parsedData.headline),
+    summary: fillMissing(current.summary, parsedData.summary),
+    linkedin_url: fillMissing(current.linkedin_url, contact.linkedin_url),
+    portfolio_url: fillMissing(current.portfolio_url, contact.portfolio_url),
+  };
+}
+
 function SetupWizard({ onComplete }: { onComplete: () => void }) {
   const queryClient = useQueryClient();
   const profileQuery = useQuery({ queryKey: ["profile"], queryFn: getProfile });
@@ -73,6 +105,8 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
   const [profile, setProfile] = useState<Profile>(emptyProfile);
   const [answerDrafts, setAnswerDrafts] = useState<Record<number, string>>({});
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadedResumeId, setUploadedResumeId] = useState<number | null>(null);
+  const [resumeParseMessage, setResumeParseMessage] = useState("");
   const [gmailPassword, setGmailPassword] = useState("");
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [keyword, setKeyword] = useState("");
@@ -98,8 +132,50 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
     setBusy(true);
     setError("");
     try {
-      if (step === 0 && selectedFile) await uploadResume(selectedFile);
+      if (step === 0 && selectedFile && uploadedResumeId === null) {
+        const uploaded = await uploadResume(selectedFile);
+        setUploadedResumeId(uploaded.id);
+        await queryClient.invalidateQueries({ queryKey: ["resumes"] });
+      }
       if (step === 1) {
+        if (Object.values(keys).some((value) => value.trim())) {
+          setError("Use Save & test for the API key you entered, or clear it to continue.");
+          setBusy(false);
+          return;
+        }
+        if (uploadedResumeId !== null) {
+          if (!selectedFile?.name.toLowerCase().endsWith(".pdf")) {
+            setResumeParseMessage(
+              "Automatic prefill currently requires a PDF resume. You can enter your profile details manually.",
+            );
+          } else if (
+            secretQuery.data?.some(
+              (secret) =>
+                ["groq", "gemini", "google"].includes(secret.name) && secret.configured,
+            )
+          ) {
+            try {
+              const parsed = await parseResume(uploadedResumeId);
+              setProfile((current) => mapResumeToProfile(current, parsed.parsed_data));
+              setResumeParseMessage(
+                "Resume details extracted. Review the prefilled profile fields before continuing.",
+              );
+              await queryClient.invalidateQueries({ queryKey: ["resumes"] });
+            } catch (reason) {
+              setResumeParseMessage(
+                `Could not extract resume details: ${
+                  reason instanceof Error ? reason.message : "Unknown parsing error"
+                } You can still enter your profile manually.`,
+              );
+            }
+          } else {
+            setResumeParseMessage(
+              "Add and test a Groq or Gemini key above to prefill your profile from this PDF. You can continue and enter details manually.",
+            );
+          }
+        }
+      }
+      if (step === 2) {
         if (!profile.full_name.trim() || !profile.email.trim()) {
           setError("Add your name and email to continue.");
           setBusy(false);
@@ -109,18 +185,13 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
         setProfile({ ...emptyProfile, ...saved });
         await queryClient.invalidateQueries({ queryKey: ["profile"] });
       }
-      if (step === 2 && qaQuery.data) {
+      if (step === 3 && qaQuery.data) {
         await Promise.all(
           qaQuery.data.map((item) =>
             saveQA(item.id, { ...item, answer: answerDrafts[item.id] ?? item.answer }),
           ),
         );
         await queryClient.invalidateQueries({ queryKey: ["qa-bank"] });
-      }
-      if (step === 3 && Object.values(keys).some((value) => value.trim())) {
-        setError("Use Save & test for the API key you entered, or clear it to continue.");
-        setBusy(false);
-        return;
       }
       if (step === 4 && gmailPassword) {
         await saveSecret("gmail_app_password", gmailPassword);
@@ -215,47 +286,20 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
             <div className="flex-1">
               {step === 0 && (
                 <div>
-                  <p className="mb-5 max-w-lg text-[13px] leading-relaxed text-slate-500">Add your current resume so it’s ready when you need it. PDF, Word, or RTF files up to 20 MB are supported. You can skip this for now.</p>
+                  <p className="mb-5 max-w-lg text-[13px] leading-relaxed text-slate-500">Add your current resume. After you configure an AI provider, ApplyPilot can extract details from a PDF and prefill your profile for review. PDF, Word, or RTF files up to 20 MB can be stored; automatic parsing currently requires PDF.</p>
                   <label className="flex min-h-[210px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/60 px-6 text-center transition hover:border-blue-300 hover:bg-blue-50/40">
-                    <input type="file" accept=".pdf,.doc,.docx,.rtf" className="sr-only" onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)} />
+                    <input type="file" accept=".pdf,.doc,.docx,.rtf" className="sr-only" onChange={(event) => { setSelectedFile(event.target.files?.[0] ?? null); setUploadedResumeId(null); setResumeParseMessage(""); }} />
                     <span className="grid h-12 w-12 place-items-center rounded-xl bg-white text-accent shadow-sm"><CloudUpload size={23} /></span>
                     <span className="mt-3 text-[13px] font-semibold">{selectedFile?.name ?? "Choose a resume to upload"}</span>
                     <span className="mt-1 text-[11px] text-slate-400">{selectedFile ? `${(selectedFile.size / 1024 / 1024).toFixed(1)} MB · ready to upload` : "or drag and drop it here"}</span>
                   </label>
-                  <p className="mt-3 flex items-center gap-1.5 text-[10px] text-slate-400"><LockKeyhole size={12} /> Stored locally. Resume parsing is available in a later update.</p>
+                  <p className="mt-3 flex items-center gap-1.5 text-[10px] text-slate-400"><LockKeyhole size={12} /> Stored locally. Extracted details are shown for your review; missing facts are never guessed.</p>
                 </div>
               )}
 
               {step === 1 && (
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Full name *" value={profile.full_name} onChange={(value) => setProfile({ ...profile, full_name: value })} placeholder="Avery Applicant" />
-                  <Field label="Email address *" type="email" value={profile.email} onChange={(value) => setProfile({ ...profile, email: value })} placeholder="avery@example.com" />
-                  <Field label="Phone" value={profile.phone} onChange={(value) => setProfile({ ...profile, phone: value })} placeholder="+1 (555) 123-4567" />
-                  <Field label="Location" value={profile.location} onChange={(value) => setProfile({ ...profile, location: value })} placeholder="City, country" />
-                  <div className="sm:col-span-2"><Field label="Professional headline" value={profile.headline} onChange={(value) => setProfile({ ...profile, headline: value })} placeholder="Product designer · 6 years experience" /></div>
-                  <div className="sm:col-span-2"><label className={labelClass}>Short professional summary<textarea className={inputClass} rows={3} value={profile.summary} onChange={(event) => setProfile({ ...profile, summary: event.target.value })} placeholder="What should employers know about you?" /></label></div>
-                  <Field label="LinkedIn profile" value={profile.linkedin_url} onChange={(value) => setProfile({ ...profile, linkedin_url: value })} placeholder="https://linkedin.com/in/…" />
-                  <Field label="Portfolio or website" value={profile.portfolio_url} onChange={(value) => setProfile({ ...profile, portfolio_url: value })} placeholder="https://…" />
-                </div>
-              )}
-
-              {step === 2 && (
                 <div>
-                  <p className="mb-4 text-[13px] leading-relaxed text-slate-500">We’ve added common application questions to get you started. Personalize the suggested answers; you can update them any time.</p>
-                  {qaQuery.isLoading ? <Loading /> : <div className="max-h-[390px] space-y-3 overflow-auto pr-1">
-                    {(qaQuery.data ?? []).map((item) => (
-                      <label key={item.id} className={labelClass}>
-                        {item.question}
-                        <textarea className={inputClass} rows={2} value={answerDrafts[item.id] ?? item.answer} onChange={(event) => setAnswerDrafts({ ...answerDrafts, [item.id]: event.target.value })} />
-                      </label>
-                    ))}
-                  </div>}
-                </div>
-              )}
-
-              {step === 3 && (
-                <div>
-                  <p className="mb-5 text-[13px] leading-relaxed text-slate-500">Add an AI provider key to enable future writing tools. Keys are saved to your device’s credential manager and can be removed anytime.</p>
+                  <p className="mb-5 text-[13px] leading-relaxed text-slate-500">Add an AI provider key before the profile step to automatically extract details from your PDF resume. Keys are saved to your device’s credential manager and can be removed anytime.</p>
                   <div className="space-y-3">
                     {providers.map((provider) => (
                       <div key={provider.name} className="rounded-xl border border-slate-200 p-4">
@@ -271,13 +315,41 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
                       </div>
                     ))}
                   </div>
-                  <p className="mt-4 flex items-center gap-1.5 text-[10px] text-slate-400"><LockKeyhole size={12} /> Optional. You can continue without connecting an AI provider.</p>
+                  <p className="mt-4 flex items-center gap-1.5 text-[10px] text-slate-400"><LockKeyhole size={12} /> Optional. Without a configured key, you can enter your profile manually.</p>
+                </div>
+              )}
+
+              {step === 2 && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {resumeParseMessage && <p role="status" className="sm:col-span-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-[11px] text-blue-800">{resumeParseMessage}</p>}
+                  <Field label="Full name *" value={profile.full_name} onChange={(value) => setProfile({ ...profile, full_name: value })} placeholder="Avery Applicant" />
+                  <Field label="Email address *" type="email" value={profile.email} onChange={(value) => setProfile({ ...profile, email: value })} placeholder="avery@example.com" />
+                  <Field label="Phone" value={profile.phone} onChange={(value) => setProfile({ ...profile, phone: value })} placeholder="+1 (555) 123-4567" />
+                  <Field label="Location" value={profile.location} onChange={(value) => setProfile({ ...profile, location: value })} placeholder="City, country" />
+                  <div className="sm:col-span-2"><Field label="Professional headline" value={profile.headline} onChange={(value) => setProfile({ ...profile, headline: value })} placeholder="Product designer · 6 years experience" /></div>
+                  <div className="sm:col-span-2"><label className={labelClass}>Short professional summary<textarea className={inputClass} rows={3} value={profile.summary} onChange={(event) => setProfile({ ...profile, summary: event.target.value })} placeholder="What should employers know about you?" /></label></div>
+                  <Field label="LinkedIn profile" value={profile.linkedin_url} onChange={(value) => setProfile({ ...profile, linkedin_url: value })} placeholder="https://linkedin.com/in/…" />
+                  <Field label="Portfolio or website" value={profile.portfolio_url} onChange={(value) => setProfile({ ...profile, portfolio_url: value })} placeholder="https://…" />
+                </div>
+              )}
+
+              {step === 3 && (
+                <div>
+                  <p className="mb-4 text-[13px] leading-relaxed text-slate-500">We’ve added common application questions to get you started. Personalize the suggested answers; you can update them any time.</p>
+                  {qaQuery.isLoading ? <Loading /> : <div className="max-h-[390px] space-y-3 overflow-auto pr-1">
+                    {(qaQuery.data ?? []).map((item) => (
+                      <label key={item.id} className={labelClass}>
+                        {item.question}
+                        <textarea className={inputClass} rows={2} value={answerDrafts[item.id] ?? item.answer} onChange={(event) => setAnswerDrafts({ ...answerDrafts, [item.id]: event.target.value })} />
+                      </label>
+                    ))}
+                  </div>}
                 </div>
               )}
 
               {step === 4 && (
                 <div>
-                  <p className="mb-5 text-[13px] leading-relaxed text-slate-500">Connect job-site sessions using the persistent browser profile. Sign-in remains entirely manual.</p>
+                  <p className="mb-5 text-[13px] leading-relaxed text-slate-500">Sign in once in ApplyPilot’s dedicated Chrome window. Searches reuse this saved profile; signing in to your regular Chrome window will not share its session.</p>
                   <AccountConnections />
                   <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
                     <div className="flex items-start gap-2.5"><Mail size={17} className="mt-0.5 text-accent" /><div><p className="text-[12px] font-semibold">Optional Gmail app password</p><p className="mt-1 text-[10px] leading-relaxed text-slate-500">Stored securely in your credential manager. This is not your Google account password.</p></div></div>
