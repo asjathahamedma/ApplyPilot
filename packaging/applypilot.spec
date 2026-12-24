@@ -26,7 +26,10 @@ uvicorn_hidden = collect_submodules("uvicorn")
 backend_hidden = collect_submodules("backend.app")
 
 frontend_datas = [
-    (str(path), str(Path("frontend") / "dist" / path.relative_to(FRONTEND_DIST)))
+    (
+        str(path),
+        str(Path("frontend") / "dist" / path.relative_to(FRONTEND_DIST).parent),
+    )
     for path in FRONTEND_DIST.rglob("*")
     if path.is_file()
 ]
