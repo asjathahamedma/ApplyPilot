@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.models import PendingAction
+from backend.app.services.pending_actions import create_pending_action
 
 
 @dataclass(frozen=True)
@@ -126,14 +127,17 @@ def login_check(platform: str, page: Any) -> str:
 
 
 def create_login_required_action(
-    db: Session, platform: str, application_id: int | None = None
+    db: Session,
+    platform: str,
+    application_id: int | None = None,
+    action_type: str = "login_required",
 ) -> PendingAction:
     account = get_platform(platform)
     existing = db.scalar(
         select(PendingAction)
         .where(
             PendingAction.status == "pending",
-            PendingAction.action_type == "login_required",
+            PendingAction.action_type == action_type,
             PendingAction.details["platform"].as_string() == account.id,
         )
         .order_by(PendingAction.id)
@@ -142,16 +146,23 @@ def create_login_required_action(
     if existing is not None:
         return existing
 
-    action = PendingAction(
+    verification_required = action_type == "verification_required"
+    return create_pending_action(
+        db,
         application_id=application_id,
-        action_type="login_required",
-        title=f"Sign in to {account.name}",
-        message=f"Open Accounts and complete sign-in to continue with {account.name}.",
+        action_type=action_type,
+        title=(
+            f"Complete verification for {account.name}"
+            if verification_required
+            else f"Sign in to {account.name}"
+        ),
+        message=(
+            f"Complete the site's verification manually in the browser to continue with {account.name}."
+            if verification_required
+            else f"Open Accounts and complete sign-in to continue with {account.name}."
+        ),
         details={"platform": account.id},
     )
-    db.add(action)
-    db.flush()
-    return action
 
 
 def require_login(
@@ -162,5 +173,10 @@ def require_login(
 ) -> None:
     if status == "connected":
         return
-    create_login_required_action(db, platform, application_id)
+    create_login_required_action(
+        db,
+        platform,
+        application_id,
+        action_type=status if status == "verification_required" else "login_required",
+    )
     raise LoginRequiredError(platform)

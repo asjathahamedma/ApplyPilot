@@ -1,17 +1,32 @@
-import secrets
+import asyncio
 import mimetypes
+import secrets
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
 
 import httpx
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.db.base import Base
 from backend.app.db.session import engine as default_engine, get_db, make_engine
@@ -25,6 +40,12 @@ from backend.app.models import (
     Resume,
     SearchConfig,
     Setting,
+)
+from backend.app.services.pending_actions import (
+    create_pending_action,
+    expire_pending_actions,
+    release_job_if_unblocked,
+    resolve_pending_action,
 )
 from backend.app.services.secret_store import read_secret, remove_secret, save_secret
 from backend.app.services.ai_provider import AIProviderChain, GeminiProvider, GroqProvider
@@ -40,7 +61,9 @@ from backend.app.services.login_check import (
 from backend.app.schemas.api import (
     HealthRead,
     JobRead,
+    PendingActionCreate,
     PendingActionRead,
+    PendingActionResolve,
     PendingActionUpdate,
     ProfilePayload,
     ProfileRead,
@@ -122,6 +145,7 @@ def create_app(
     app.state.database_engine = app_engine
     app.state.data_dir = data_dir
     app.state.browser_profile = browser_profile
+    app.state.pending_action_sockets = set()
 
     def session_override():
         yield from _session_for_engine(app_engine)
@@ -133,6 +157,43 @@ def create_app(
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "X-ApplyPilot-Token"],
     )
+
+    async def broadcast_pending_action(event: str, action: PendingAction | None = None) -> None:
+        payload: dict[str, object] = {"event": event}
+        if action is not None:
+            payload["pending_action"] = PendingActionRead.model_validate(action).model_dump(
+                mode="json"
+            )
+        sockets = tuple(app.state.pending_action_sockets)
+        if sockets:
+            results = await asyncio.gather(
+                *(socket.send_json(payload) for socket in sockets),
+                return_exceptions=True,
+            )
+            for socket, result in zip(sockets, results):
+                if isinstance(result, Exception):
+                    app.state.pending_action_sockets.discard(socket)
+
+    @app.websocket("/ws/pending-actions")
+    async def pending_action_events(
+        websocket: WebSocket,
+        token: Annotated[str | None, Query()] = None,
+    ) -> None:
+        expected = websocket.app.state.api_token
+        if expected and (token is None or not secrets.compare_digest(token, expected)):
+            await websocket.close(code=4401)
+            return
+        await websocket.accept()
+        websocket.app.state.pending_action_sockets.add(websocket)
+        try:
+            while True:
+                message = await websocket.receive_text()
+                if message == "ping":
+                    await websocket.send_text("pong")
+        except WebSocketDisconnect:
+            pass
+        finally:
+            websocket.app.state.pending_action_sockets.discard(websocket)
 
     @app.get("/health", response_model=HealthRead)
     def health() -> HealthRead:
@@ -178,22 +239,64 @@ def create_app(
         response_model=list[PendingActionRead],
         dependencies=[Depends(_check_api_token)],
     )
-    def list_pending_actions(
+    async def list_pending_actions(
         db: Annotated[Session, Depends(get_db)],
         include_resolved: bool = False,
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
     ) -> list[PendingAction]:
+        expired = expire_pending_actions(db)
+        if expired:
+            db.commit()
+            for action in expired:
+                await broadcast_pending_action("pending_action.updated", action)
         query = select(PendingAction).order_by(PendingAction.created_at.desc()).limit(limit)
         if not include_resolved:
             query = query.where(PendingAction.status == "pending")
         return list(db.scalars(query))
 
+    @app.post(
+        "/pending-actions",
+        response_model=PendingActionRead,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(_check_api_token)],
+    )
+    async def create_action(
+        payload: PendingActionCreate,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> PendingAction:
+        try:
+            action = create_pending_action(db, **payload.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        db.commit()
+        db.refresh(action)
+        await broadcast_pending_action("pending_action.created", action)
+        return action
+
+    @app.get(
+        "/pending-actions/{action_id}",
+        response_model=PendingActionRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def get_pending_action(
+        action_id: int, db: Annotated[Session, Depends(get_db)]
+    ) -> PendingAction:
+        action = db.get(PendingAction, action_id)
+        if action is None:
+            raise HTTPException(status_code=404, detail="Pending action not found")
+        return action
+
+    @app.put(
+        "/pending-actions/{action_id}",
+        response_model=PendingActionRead,
+        dependencies=[Depends(_check_api_token)],
+    )
     @app.patch(
         "/pending-actions/{action_id}",
         response_model=PendingActionRead,
         dependencies=[Depends(_check_api_token)],
     )
-    def update_pending_action(
+    async def update_pending_action(
         action_id: int,
         payload: PendingActionUpdate,
         db: Annotated[Session, Depends(get_db)],
@@ -201,11 +304,83 @@ def create_app(
         action = db.get(PendingAction, action_id)
         if action is None:
             raise HTTPException(status_code=404, detail="Pending action not found")
-        action.status = payload.status
-        action.resolved_at = datetime.now(timezone.utc)
+        changes = payload.model_dump(exclude_unset=True)
+        requested_status = changes.pop("status", None)
+        for key, value in changes.items():
+            if value is None and key not in {"screenshot", "ai_suggestion"}:
+                continue
+            setattr(action, key, value)
+        if "timeout_seconds" in changes and changes["timeout_seconds"] is not None:
+            action.expires_at = (
+                datetime.now(timezone.utc) + timedelta(seconds=action.timeout_seconds)
+                if action.timeout_seconds
+                else None
+            )
+        if requested_status is not None:
+            action.status = requested_status
+            if requested_status != "pending":
+                action.resolved_at = datetime.now(timezone.utc)
+                if requested_status in {"stopped", "skipped", "dismissed", "resolved", "answered", "saved"}:
+                    action.details = {
+                        **(action.details or {}),
+                        "response": {"decision": requested_status},
+                    }
+                    db.flush()
+                    release_job_if_unblocked(
+                        db,
+                        action,
+                        decision="stop" if requested_status == "stopped" else "answer",
+                    )
         db.commit()
         db.refresh(action)
+        await broadcast_pending_action("pending_action.updated", action)
         return action
+
+    @app.patch(
+        "/pending-actions/{action_id}/resolve",
+        response_model=PendingActionRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    @app.post(
+        "/pending-actions/{action_id}/resolve",
+        response_model=PendingActionRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    async def resolve_action(
+        action_id: int,
+        payload: PendingActionResolve,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> PendingAction:
+        action = db.get(PendingAction, action_id)
+        if action is None:
+            raise HTTPException(status_code=404, detail="Pending action not found")
+        resolve_pending_action(
+            db, action, decision=payload.decision, answer=payload.answer
+        )
+        db.commit()
+        db.refresh(action)
+        await broadcast_pending_action("pending_action.updated", action)
+        return action
+
+    @app.delete(
+        "/pending-actions/{action_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(_check_api_token)],
+    )
+    async def delete_pending_action(
+        action_id: int, db: Annotated[Session, Depends(get_db)]
+    ) -> Response:
+        action = db.get(PendingAction, action_id)
+        if action is None:
+            raise HTTPException(status_code=404, detail="Pending action not found")
+        action.status = "dismissed"
+        action.resolved_at = datetime.now(timezone.utc)
+        db.flush()
+        release_job_if_unblocked(db, action, decision="skip")
+        db.delete(action)
+        db.commit()
+        await broadcast_pending_action("pending_action.deleted")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get(
         "/profile",
@@ -340,7 +515,7 @@ def create_app(
         response_model=AccountRead,
         dependencies=[Depends(_check_api_token)],
     )
-    def check_account_login(
+    async def check_account_login(
         platform: str,
         request: Request,
         db: Annotated[Session, Depends(get_db)],
@@ -356,7 +531,7 @@ def create_app(
             browser = PersistentBrowserProfile(request.app.state.data_dir / "browser-profile")
             request.app.state.browser_profile = browser
         try:
-            login_status = browser.check_login(account)
+            login_status = await run_in_threadpool(browser.check_login, account)
         except Exception as exc:
             raise HTTPException(
                 status_code=503,
@@ -390,9 +565,23 @@ def create_app(
             db.add(Setting(key="account_statuses", value=saved))
         else:
             setting.value = saved
+        action = None
+        existing_action = db.scalar(
+            select(PendingAction.id)
+            .where(
+                PendingAction.status == "pending",
+                PendingAction.action_type == login_status,
+                PendingAction.details["platform"].as_string() == account.id,
+            )
+            .limit(1)
+        )
         if login_status in {"login_required", "verification_required"}:
-            create_login_required_action(db, account.id)
+            action = create_login_required_action(
+                db, account.id, action_type=login_status
+            )
         db.commit()
+        if action is not None and existing_action is None:
+            await broadcast_pending_action("pending_action.created", action)
         return AccountRead(
             platform=account.id,
             name=account.name,

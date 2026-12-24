@@ -27,6 +27,7 @@ import {
   getProfile,
   getQABank,
   getResumes,
+  getSettings,
   getSearchConfigs,
   getSecretStatuses,
   renameResume,
@@ -34,6 +35,7 @@ import {
   saveQA,
   saveSearchConfig,
   saveSecret,
+  saveSetting,
   setPrimaryResume,
   testSecret,
   uploadResume,
@@ -222,9 +224,27 @@ function SearchRow({ item, onEdit, onDelete }: { item: SearchConfig; onEdit: () 
 function SettingsPage() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["secrets"], queryFn: getSecretStatuses });
+  const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   const [values, setValues] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  const [timeoutDraft, setTimeoutDraft] = useState("300");
+  const timeoutSetting = settingsQuery.data?.find((setting) => setting.key === "pending_action_timeout_seconds");
+  useEffect(() => {
+    const value = timeoutSetting?.value;
+    if (typeof value === "number") setTimeoutDraft(String(value));
+  }, [timeoutSetting?.value]);
+  const saveTimeout = useMutation({
+    mutationFn: () => saveSetting("pending_action_timeout_seconds", Number(timeoutDraft)),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["settings"] });
+      setFeedback((current) => ({ ...current, pending_action_timeout_seconds: "Timeout preference saved." }));
+    },
+    onError: (reason) => setFeedback((current) => ({
+      ...current,
+      pending_action_timeout_seconds: reason instanceof Error ? reason.message : "Could not save the timeout preference.",
+    })),
+  });
   const apiProviders = [{ key: "groq", title: "Groq", note: "Primary AI provider" }, { key: "gemini", title: "Google AI", note: "Gemini fallback" }, { key: "openai", title: "OpenAI", note: "Legacy model access key" }, { key: "anthropic", title: "Anthropic", note: "Legacy Claude API key" }];
   const isSaved = (key: string) => query.data?.some((secret) => secret.name === key && secret.configured) ?? false;
   async function run(key: string, test: boolean) {
@@ -251,8 +271,36 @@ function SettingsPage() {
     finally { setBusy(null); }
   }
   return <div className="mx-auto max-w-[1000px]">
-    <PageHeader eyebrow="Keep your workspace safe" title="Settings" subtitle="Manage credentials stored in your operating system’s credential manager." />
+  <PageHeader eyebrow="Keep your workspace safe" title="Settings" subtitle="Manage review timing and credentials stored in your operating system’s credential manager." />
     <div className="mb-4 flex items-start gap-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-4"><ShieldCheck size={18} className="mt-0.5 text-emerald-600" /><p className="text-[11px] leading-relaxed text-emerald-800"><strong>Secrets are not stored in the database or files.</strong> ApplyPilot uses the system keyring (Windows Credential Manager on Windows). Without an available secure keyring, credentials cannot be saved.</p></div>
+  <Card className="mb-4">
+    <div className="mb-2 flex items-center gap-2"><KeyRound size={16} className="text-accent" /><h2 className="text-[13px] font-bold">Pending action timeout</h2></div>
+    <p className="mb-3 text-[11px] leading-relaxed text-slate-500">How long a review modal waits before safely skipping an unanswered action. Set to 0 to disable the timer.</p>
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="min-w-[180px] flex-1 text-[11px] font-semibold text-slate-600">
+        Timeout in seconds
+        <input
+          aria-label="Pending action timeout in seconds"
+          className={inputClass}
+          type="number"
+          min="0"
+          max="86400"
+          step="30"
+          value={timeoutDraft}
+          onChange={(event) => setTimeoutDraft(event.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        disabled={saveTimeout.isPending || !/^\d+$/.test(timeoutDraft) || Number(timeoutDraft) > 86400}
+        onClick={() => saveTimeout.mutate()}
+        className="rounded-lg bg-accent px-4 py-2.5 text-[11px] font-semibold text-white disabled:opacity-40"
+      >
+        {saveTimeout.isPending ? "Saving…" : "Save timeout"}
+      </button>
+    </div>
+    {feedback.pending_action_timeout_seconds && <p className="mt-2 text-[10px] text-slate-500">{feedback.pending_action_timeout_seconds}</p>}
+  </Card>
     <Card className="mb-4">
       <div className="mb-4 flex items-center gap-2"><KeyRound size={16} className="text-accent" /><h2 className="text-[13px] font-bold">AI provider keys</h2></div>
       <div className="space-y-4">{apiProviders.map(({ key, title, note }) => <div key={key} className="rounded-lg border border-slate-100 p-4">

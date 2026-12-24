@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownRight,
@@ -34,11 +34,15 @@ import {
   getJobs,
   getPendingActions,
   getStatus,
+  connectPendingActionEvents,
   resolvePendingAction,
   type Job,
+  type PendingAction,
+  type PendingActionDecision,
 } from "./api";
 import SetupWizard from "./SetupWizard";
 import WorkspacePage from "./WorkspacePages";
+import PendingActionModal from "./PendingActionModal";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard },
@@ -77,20 +81,80 @@ function App() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState("Overview");
   const [setupComplete, setSetupComplete] = useState(false);
+  const [activeAction, setActiveAction] = useState<PendingAction | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const handledActions = useRef(new Set<number>());
   const statusQuery = useQuery({ queryKey: ["status"], queryFn: getStatus });
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   const jobsQuery = useQuery({ queryKey: ["jobs"], queryFn: getJobs });
   const actionsQuery = useQuery({
     queryKey: ["pending-actions"],
     queryFn: getPendingActions,
+    refetchInterval: 15000,
   });
+  useEffect(() => {
+    if (activeAction) {
+      const latest = actionsQuery.data?.find((action) => action.id === activeAction.id);
+      if (latest) {
+        if (latest !== activeAction) setActiveAction(latest);
+      } else if (actionsQuery.isSuccess) {
+        handledActions.current.add(activeAction.id);
+        setActiveAction(null);
+      }
+      return;
+    }
+    const next = actionsQuery.data?.find((action) => !handledActions.current.has(action.id));
+    if (next) setActiveAction(next);
+  }, [actionsQuery.data, actionsQuery.isSuccess, activeAction]);
+  useEffect(() => {
+    const socket = connectPendingActionEvents((event) => {
+      void queryClient.invalidateQueries({ queryKey: ["pending-actions"] });
+      void queryClient.invalidateQueries({ queryKey: ["status"] });
+      if (event.event === "pending_action.created" && event.pending_action) {
+        setToast(`${event.pending_action.title} needs your attention.`);
+      } else if (
+        event.event === "pending_action.updated" &&
+        event.pending_action?.status === "timed_out"
+      ) {
+        setToast("A review timed out; the job flow was stopped for safety.");
+      }
+    });
+    socket.onclose = () => {
+      void queryClient.invalidateQueries({ queryKey: ["pending-actions"] });
+    };
+    return () => socket.close();
+  }, [queryClient]);
   const resolveAction = useMutation({
-    mutationFn: resolvePendingAction,
-    onSuccess: () => {
+    mutationFn: ({
+      id,
+      decision,
+      answer,
+    }: {
+      id: number;
+      decision: PendingActionDecision;
+      answer: string;
+    }) => resolvePendingAction(id, decision, answer),
+    onSuccess: (_action, variables) => {
+      handledActions.current.add(variables.id);
+      setActiveAction((current) => current?.id === variables.id ? null : current);
+      setToast(
+        variables.decision === "stop"
+          ? "This application flow was stopped."
+          : variables.decision === "skip"
+            ? "Pending action skipped."
+            : "Your response was saved.",
+      );
       void queryClient.invalidateQueries({ queryKey: ["pending-actions"] });
       void queryClient.invalidateQueries({ queryKey: ["status"] });
     },
+    onError: (error) => setToast(error instanceof Error ? error.message : "Could not save your response."),
   });
+  const resolveActionFromModal = useCallback(
+    (decision: PendingActionDecision, answer: string) => {
+      if (activeAction) resolveAction.mutate({ id: activeAction.id, decision, answer });
+    },
+    [activeAction, resolveAction],
+  );
 
   const jobs = jobsQuery.data ?? [];
   const activity = useMemo(() => activityFor(jobs), [jobs]);
@@ -188,6 +252,10 @@ function App() {
             <button
               type="button"
               aria-label={`${actionCount} notifications`}
+              onClick={() => {
+                const action = actionsQuery.data?.find((item) => item.status === "pending");
+                if (action) setActiveAction(action);
+              }}
               className="relative grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"
             >
               <Bell size={18} />
@@ -290,7 +358,7 @@ function App() {
                     <button
                       type="button"
                       disabled={resolveAction.isPending}
-                      onClick={() => resolveAction.mutate(action.id)}
+                      onClick={() => resolveAction.mutate({ id: action.id, decision: "skip", answer: "" })}
                       className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-semibold text-accent hover:text-blue-800 disabled:opacity-50"
                     >
                       <Check size={13} /> Mark reviewed
@@ -348,6 +416,31 @@ function App() {
           </p>
         </div> : page === "Job search" || page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><div className="rounded-xl border border-blue-100 bg-blue-50/70 p-6"><h1 className="text-[22px] font-bold">{page}</h1><p className="mt-2 text-[12px] text-slate-500">This workspace is ready for the next ApplyPilot phase.</p></div></div> : <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><WorkspacePage page={page as "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings" | "Accounts"} /></div>}
       </main>
+      {activeAction && (
+        <PendingActionModal
+          action={activeAction}
+          busy={resolveAction.isPending}
+          error={resolveAction.error instanceof Error ? resolveAction.error.message : null}
+          onResolve={resolveActionFromModal}
+        />
+      )}
+      {toast && (
+        <div
+          className="fixed bottom-5 right-5 z-[60] flex max-w-sm items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xl"
+          role="status"
+        >
+          <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+          <p className="flex-1 text-[12px] leading-relaxed text-slate-700">{toast}</p>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setToast(null)}
+            className="text-slate-400 hover:text-slate-700"
+          >
+            ×
+          </button>
+        </div>
+      )}
     </div>
   );
 }

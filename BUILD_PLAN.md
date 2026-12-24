@@ -6,7 +6,7 @@
 | 2. Profile and wizard | complete | First-run setup, profile/Q&A/resume/search APIs and screens, keyring-backed secrets |
 | 3. AI and resume parsing | complete | Provider abstraction, strict JSON, PDF parsing, tailoring-ready resume JSON |
 | 4. Browser and accounts | complete | Dedicated persistent Chrome profile with Edge fallback, manual account sign-in/status, login detection |
-| 5. Pending actions | pending | Pause/resolve action API, WebSocket events, attention UI and notifications |
+| 5. Pending actions | complete | Pending-action CRUD/resolve API, authenticated WebSocket events, safe job pause, human-review modal and notifications |
 | 6. Search and scoring | pending | Platform search orchestration, dedupe, scoring, queue |
 | 7. Generic forms | pending | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
 | 8. Platform handlers | pending | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
@@ -20,7 +20,7 @@
 - [x] Commit Phase 2
 - [x] Commit Phase 3
 - [x] Commit Phase 4
-- [ ] Commit Phase 5
+- [x] Commit Phase 5
 - [ ] Commit Phase 6
 - [ ] Commit Phase 7
 - [ ] Commit Phase 8
@@ -85,3 +85,18 @@
 - Added focused coverage for account routes, login-state classification,
   pending login actions, and browser launch fallback. Application/search
   automation remains future-phase work.
+
+## Phase 5 delivery
+
+- Added authenticated pending-action create/read/update/delete and resolve APIs,
+  including answer, save, skip, and stop decisions. Actions can carry a job or
+  application, screenshot data, AI suggestions, question details, and expiry.
+- Added a shared action service that marks linked jobs `needs_attention`,
+  restores or stops them after a human decision, and keeps timed-out work
+  stopped rather than silently resuming automation. Added a schema migration
+  for the additional pending-action fields.
+- Added an authenticated WebSocket event stream for action lifecycle changes.
+  The dashboard opens a reusable review modal with screenshots, suggestions,
+  answer editing, a configurable timeout, and success/error toast notifications.
+- Added focused backend flow/API/WebSocket coverage. Job search and platform
+  automation handlers remain future-phase work.

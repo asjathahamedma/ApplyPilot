@@ -18,11 +18,22 @@ export type Job = {
 
 export type PendingAction = {
   id: number;
+  job_id: number | null;
+  application_id: number | null;
   title: string;
   message: string;
   action_type: string;
+  details: Record<string, unknown>;
+  screenshot: string | null;
+  ai_suggestion: string | null;
+  timeout_seconds: number;
+  expires_at: string | null;
+  status: string;
   created_at: string;
+  resolved_at: string | null;
 };
+
+export type PendingActionDecision = "answer" | "save" | "skip" | "stop";
 
 export type Profile = {
   id?: number;
@@ -115,10 +126,31 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const getStatus = () => request<Status>("/status");
 export const getJobs = () => request<Job[]>("/jobs?limit=100");
 export const getPendingActions = () => request<PendingAction[]>("/pending-actions");
-export const resolvePendingAction = (id: number) =>
+export const createPendingAction = (
+  action: Partial<PendingAction> & {
+    action_type: string;
+    title: string;
+  },
+) =>
+  request<PendingAction>("/pending-actions", {
+    method: "POST",
+    body: JSON.stringify(action),
+  });
+export const updatePendingAction = (id: number, action: Partial<PendingAction>) =>
   request<PendingAction>(`/pending-actions/${id}`, {
     method: "PATCH",
-    body: JSON.stringify({ status: "resolved" }),
+    body: JSON.stringify(action),
+  });
+export const deletePendingAction = (id: number) =>
+  request<void>(`/pending-actions/${id}`, { method: "DELETE" });
+export const resolvePendingAction = (
+  id: number,
+  decision: PendingActionDecision = "skip",
+  answer = "",
+) =>
+  request<PendingAction>(`/pending-actions/${id}/resolve`, {
+    method: "POST",
+    body: JSON.stringify({ decision, answer }),
   });
 export const getSettings = () => request<{ key: string; value: unknown }[]>("/settings");
 export const saveSetting = (key: string, value: unknown) =>
@@ -179,6 +211,22 @@ export const openAccountLogin = (platform: string) =>
   request<AccountLoginResult>(`/accounts/${platform}/login`, { method: "POST" });
 export const checkAccountLogin = (platform: string) =>
   request<Account>(`/accounts/${platform}/check`, { method: "POST" });
+export function connectPendingActionEvents(
+  onEvent: (event: { event: string; pending_action?: PendingAction }) => void,
+) {
+  const socketBase = apiBase.replace(/^http/, "ws");
+  const socketUrl = new URL(`${socketBase}/ws/pending-actions`);
+  if (apiToken) socketUrl.searchParams.set("token", apiToken);
+  const socket = new WebSocket(socketUrl);
+  socket.onmessage = (message) => {
+    try {
+      onEvent(JSON.parse(message.data) as { event: string; pending_action?: PendingAction });
+    } catch {
+      // Ignore malformed events and keep the connection alive.
+    }
+  };
+  return socket;
+}
 
 declare global {
   interface Window {

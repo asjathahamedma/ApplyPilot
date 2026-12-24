@@ -123,18 +123,49 @@ class PendingActionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    job_id: int | None
     application_id: int | None
     action_type: str
     title: str
     message: str
     details: dict[str, Any]
+    screenshot: str | None
+    ai_suggestion: str | None
+    timeout_seconds: int
     status: str
     created_at: datetime
+    expires_at: datetime | None
     resolved_at: datetime | None
 
 
+class PendingActionCreate(BaseModel):
+    job_id: int | None = None
+    application_id: int | None = None
+    action_type: str = Field(default="human_review", min_length=1, max_length=100)
+    title: str = Field(default="Action needed", min_length=1, max_length=300)
+    message: str = Field(default="", max_length=20000)
+    details: dict[str, Any] = Field(default_factory=dict)
+    screenshot: str | None = Field(default=None, max_length=10_000_000)
+    ai_suggestion: str | None = Field(default=None, max_length=20000)
+    timeout_seconds: int | None = Field(default=None, ge=0, le=86400)
+
+
 class PendingActionUpdate(BaseModel):
-    status: str = Field(pattern="^(resolved|dismissed)$")
+    status: str | None = Field(
+        default=None, pattern="^(resolved|dismissed|answered|saved|skipped|stopped)$"
+    )
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    action_type: str | None = Field(default=None, min_length=1, max_length=100)
+    message: str | None = Field(default=None, max_length=20000)
+    details: dict[str, Any] | None = None
+    screenshot: str | None = Field(default=None, max_length=10_000_000)
+    ai_suggestion: str | None = Field(default=None, max_length=20000)
+    timeout_seconds: int | None = Field(default=None, ge=0, le=86400)
+
+
+class PendingActionResolve(BaseModel):
+    decision: str = Field(pattern="^(answer|save|skip|stop)$")
+    answer: str = Field(default="", max_length=20000)
 
 
 class SettingRead(BaseModel):

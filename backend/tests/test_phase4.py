@@ -96,6 +96,18 @@ def test_login_check_saves_status_and_creates_one_login_action(client):
     assert browser.checked == ["indeed", "indeed"]
 
 
+def test_verification_check_creates_a_verification_action(client):
+    api, browser = client
+    headers = {"X-ApplyPilot-Token": "test-token"}
+    browser.status = "verification_required"
+
+    checked = api.post("/accounts/linkedin/check", headers=headers)
+    assert checked.status_code == 200
+    action = api.get("/pending-actions", headers=headers).json()[0]
+    assert action["action_type"] == "verification_required"
+    assert "verification manually" in action["message"]
+
+
 class FakeLocator:
     def __init__(self, visible):
         self.visible = visible
