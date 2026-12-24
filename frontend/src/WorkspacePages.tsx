@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 
+import AccountConnections from "./AccountConnections";
 import {
   createQA,
   createSearchConfig,
@@ -44,7 +45,7 @@ import {
   type SearchConfigInput,
 } from "./api";
 
-type Page = "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings";
+type Page = "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings" | "Accounts";
 const inputClass =
   "mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[13px] outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50";
 const labelClass = "block text-[12px] font-semibold text-slate-600";
@@ -270,11 +271,19 @@ function SettingsPage() {
 }
 
 export default function WorkspacePage({ page }: { page: Page }) {
+  if (page === "Accounts") return <AccountsPage />;
   if (page === "Profile") return <ProfilePage />;
   if (page === "Q&A bank") return <QABankPage />;
   if (page === "Resumes") return <ResumesPage />;
   if (page === "Search settings") return <SearchSettingsPage />;
   return <SettingsPage />;
+}
+
+function AccountsPage() {
+  return <div className="mx-auto max-w-[1000px]">
+    <PageHeader eyebrow="Your accounts" title="Connected accounts" subtitle="Complete sign-in manually in your private browser profile." />
+    <Card><AccountConnections /></Card>
+  </div>;
 }
 
 function Field({ label, value, onChange, placeholder, type = "text", min }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string; type?: string; min?: string }) {

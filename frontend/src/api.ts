@@ -72,6 +72,14 @@ export type SearchConfig = {
 export type SearchConfigInput = Omit<SearchConfig, "id" | "created_at" | "updated_at">;
 export type SecretStatus = { name: string; configured: boolean };
 export type SecretTestResult = { configured: boolean; valid: boolean; message: string };
+export type Account = {
+  platform: string;
+  name: string;
+  status: "not_checked" | "connected" | "login_required" | "verification_required" | "unknown";
+  checked_at: string | null;
+  message: string;
+};
+export type AccountLoginResult = { platform: string; status: string; message: string };
 
 const params = new URLSearchParams(window.location.search);
 const apiBase = (
@@ -166,6 +174,11 @@ export const deleteSecret = (name: string) =>
   request<void>(`/secrets/${name}`, { method: "DELETE" });
 export const testSecret = (provider: string) =>
   request<SecretTestResult>(`/secrets/${provider}/test`, { method: "POST" });
+export const getAccounts = () => request<Account[]>("/accounts");
+export const openAccountLogin = (platform: string) =>
+  request<AccountLoginResult>(`/accounts/${platform}/login`, { method: "POST" });
+export const checkAccountLogin = (platform: string) =>
+  request<Account>(`/accounts/${platform}/check`, { method: "POST" });
 
 declare global {
   interface Window {

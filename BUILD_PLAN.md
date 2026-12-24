@@ -5,7 +5,7 @@
 | 1. Skeleton | complete | Repository structure, SQLAlchemy/Alembic DB, FastAPI shell, desktop launcher, Vite/React dashboard |
 | 2. Profile and wizard | complete | First-run setup, profile/Q&A/resume/search APIs and screens, keyring-backed secrets |
 | 3. AI and resume parsing | complete | Provider abstraction, strict JSON, PDF parsing, tailoring-ready resume JSON |
-| 4. Browser and accounts | pending | Persistent Chrome profile, account connection/status, login detection |
+| 4. Browser and accounts | complete | Dedicated persistent Chrome profile with Edge fallback, manual account sign-in/status, login detection |
 | 5. Pending actions | pending | Pause/resolve action API, WebSocket events, attention UI and notifications |
 | 6. Search and scoring | pending | Platform search orchestration, dedupe, scoring, queue |
 | 7. Generic forms | pending | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
@@ -19,7 +19,7 @@
 - [x] Commit Phase 1
 - [x] Commit Phase 2
 - [x] Commit Phase 3
-- [ ] Commit Phase 4
+- [x] Commit Phase 4
 - [ ] Commit Phase 5
 - [ ] Commit Phase 6
 - [ ] Commit Phase 7
@@ -69,3 +69,19 @@
 - Added unit coverage for malformed JSON, unknown fields, and no-fabrication
   resume review. Platform automation, dashboard phases, and resume tailoring
   generation remain future-phase work.
+
+## Phase 4 delivery
+
+- Added a visible Playwright persistent browser profile under the local
+  ApplyPilot app-data directory. It launches Chrome first and falls back to
+  Edge, keeps platform sessions in the dedicated profile, and disables browser
+  password saving.
+- Added account connection/status APIs and UI for LinkedIn, Indeed, Glassdoor,
+  Reed, and TopJobs.lk. Login opens the platform's sign-in page for manual use;
+  ApplyPilot never collects account passwords.
+- Added selector-based login checks and a common `login_required` pending-action
+  hook for later platform handlers. Verification challenges are surfaced for
+  the user to complete manually; no CAPTCHA bypass is implemented.
+- Added focused coverage for account routes, login-state classification,
+  pending login actions, and browser launch fallback. Application/search
+  automation remains future-phase work.

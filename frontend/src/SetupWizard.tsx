@@ -17,6 +17,7 @@ import {
   UserRound,
 } from "lucide-react";
 
+import AccountConnections from "./AccountConnections";
 import {
   createSearchConfig,
   getProfile,
@@ -171,8 +172,6 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
 
   const active = steps[step];
   const ActiveIcon = active.icon;
-  const accountCards = ["LinkedIn", "Indeed", "Glassdoor", "Company career sites"];
-
   return (
     <div className="min-h-screen bg-[#f7f9fc] px-4 py-8 text-ink sm:px-8 sm:py-12">
       <div className="mx-auto max-w-[1060px]">
@@ -201,7 +200,7 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
             </div>
             <div className="mt-8 flex items-start gap-2.5 rounded-lg border border-emerald-100 bg-emerald-50/60 p-3 text-emerald-700">
               <ShieldCheck size={16} className="mt-0.5 shrink-0" />
-              <p className="text-[10px] leading-relaxed">Your profile stays on this device. API keys and passwords are stored in your operating system’s credential manager.</p>
+              <p className="text-[10px] leading-relaxed">Your profile stays on this device. API keys and the optional Gmail app password use your operating system’s credential manager; job-site passwords are never collected or stored.</p>
             </div>
           </aside>
 
@@ -278,10 +277,8 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
 
               {step === 4 && (
                 <div>
-                  <p className="mb-5 text-[13px] leading-relaxed text-slate-500">Account sign-in is not connected yet. We’ll add secure, guided account connections in a future update.</p>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {accountCards.map((name) => <div key={name} className="flex items-center justify-between rounded-xl border border-slate-200 p-4"><div><p className="text-[12px] font-semibold">{name}</p><p className="mt-1 text-[10px] text-slate-400">Connection setup coming later</p></div><span className="rounded-full bg-slate-100 px-2 py-1 text-[9px] font-semibold text-slate-500">Not connected</span></div>)}
-                  </div>
+                  <p className="mb-5 text-[13px] leading-relaxed text-slate-500">Connect job-site sessions using the persistent browser profile. Sign-in remains entirely manual.</p>
+                  <AccountConnections />
                   <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
                     <div className="flex items-start gap-2.5"><Mail size={17} className="mt-0.5 text-accent" /><div><p className="text-[12px] font-semibold">Optional Gmail app password</p><p className="mt-1 text-[10px] leading-relaxed text-slate-500">Stored securely in your credential manager. This is not your Google account password.</p></div></div>
                     <div className="mt-3 flex gap-2"><input className={`${inputClass} mt-0`} type="password" autoComplete="new-password" value={gmailPassword} onChange={(event) => setGmailPassword(event.target.value)} placeholder={secretIsConfigured("gmail_app_password") ? "Password already stored securely" : "16-character app password"} /><span className="self-center whitespace-nowrap text-[10px] font-medium text-slate-400">{secretIsConfigured("gmail_app_password") ? "Saved" : "Optional"}</span></div>

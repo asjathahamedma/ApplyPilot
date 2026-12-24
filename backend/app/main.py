@@ -32,6 +32,11 @@ from backend.app.services.resume import extract_resume_text, validate_no_fabrica
 from backend.app.services.resume_ai import ResumeAIConverter
 from backend.app.services.pdf_renderer import render_resume_pdf
 from backend.app.services.cover_letter import create_cover_letter_placeholder
+from backend.app.services.login_check import (
+    ACCOUNT_PLATFORMS,
+    create_login_required_action,
+    get_platform,
+)
 from backend.app.schemas.api import (
     HealthRead,
     JobRead,
@@ -48,6 +53,8 @@ from backend.app.schemas.api import (
     SecretPayload,
     SecretStatus,
     SecretTestResult,
+    AccountLoginResult,
+    AccountRead,
     SettingRead,
     SettingUpdate,
     StatusRead,
@@ -89,6 +96,7 @@ def create_app(
     api_token: str | None = None,
     db_engine: Engine | None = None,
     storage_dir: Path | None = None,
+    browser_profile: Any | None = None,
 ) -> FastAPI:
     app_engine = db_engine or default_engine
     data_dir = (storage_dir or settings.app_data_dir).resolve()
@@ -97,7 +105,12 @@ def create_app(
     async def lifespan(_app: FastAPI):
         Base.metadata.create_all(bind=app_engine)
         (data_dir / "resumes").mkdir(parents=True, exist_ok=True)
-        yield
+        try:
+            yield
+        finally:
+            profile = _app.state.browser_profile
+            if profile is not None:
+                profile.close()
 
     app = FastAPI(
         title="ApplyPilot API",
@@ -108,6 +121,7 @@ def create_app(
     app.state.api_token = api_token
     app.state.database_engine = app_engine
     app.state.data_dir = data_dir
+    app.state.browser_profile = browser_profile
 
     def session_override():
         yield from _session_for_engine(app_engine)
@@ -258,6 +272,134 @@ def create_app(
             db.delete(setting)
             db.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get(
+        "/accounts",
+        response_model=list[AccountRead],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_accounts(db: Annotated[Session, Depends(get_db)]) -> list[AccountRead]:
+        setting = db.scalar(select(Setting).where(Setting.key == "account_statuses"))
+        saved = setting.value if setting and isinstance(setting.value, dict) else {}
+        return [
+            AccountRead(
+                platform=account.id,
+                name=account.name,
+                status=(
+                    saved.get(account.id, {}).get("status", "not_checked")
+                    if isinstance(saved.get(account.id), dict)
+                    else "not_checked"
+                ),
+                checked_at=(
+                    saved.get(account.id, {}).get("checked_at")
+                    if isinstance(saved.get(account.id), dict)
+                    else None
+                ),
+                message=(
+                    saved.get(account.id, {}).get("message", "")
+                    if isinstance(saved.get(account.id), dict)
+                    else ""
+                ),
+            )
+            for account in ACCOUNT_PLATFORMS
+        ]
+
+    @app.post(
+        "/accounts/{platform}/login",
+        response_model=AccountLoginResult,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def open_account_login(platform: str, request: Request) -> AccountLoginResult:
+        try:
+            account = get_platform(platform)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        browser = request.app.state.browser_profile
+        if browser is None:
+            from desktop.browser_profile import PersistentBrowserProfile
+
+            browser = PersistentBrowserProfile(request.app.state.data_dir / "browser-profile")
+            request.app.state.browser_profile = browser
+        try:
+            browser.open_login(account)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not open the persistent Chrome/Edge sign-in window. "
+                "Check that Chrome or Edge is installed.",
+            ) from exc
+        return AccountLoginResult(
+            platform=account.id,
+            status="login_opened",
+            message=f"{account.name} is open in your ApplyPilot browser profile. "
+            "Sign in manually; ApplyPilot never collects or stores your password.",
+        )
+
+    @app.post(
+        "/accounts/{platform}/check",
+        response_model=AccountRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def check_account_login(
+        platform: str,
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> AccountRead:
+        try:
+            account = get_platform(platform)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        browser = request.app.state.browser_profile
+        if browser is None:
+            from desktop.browser_profile import PersistentBrowserProfile
+
+            browser = PersistentBrowserProfile(request.app.state.data_dir / "browser-profile")
+            request.app.state.browser_profile = browser
+        try:
+            login_status = browser.check_login(account)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not check the account in the persistent browser. "
+                "Open the account login and complete sign-in manually.",
+            ) from exc
+        if login_status not in {
+            "connected",
+            "login_required",
+            "verification_required",
+            "unknown",
+        }:
+            login_status = "unknown"
+
+        checked_at = datetime.now(timezone.utc)
+        messages = {
+            "connected": "Sign-in detected in the persistent browser.",
+            "login_required": "Sign in manually using Open login.",
+            "verification_required": "Complete the site's verification manually in the browser.",
+            "unknown": "Could not confirm sign-in. Open the site and check again.",
+        }
+        message = messages.get(login_status, messages["unknown"])
+        setting = db.scalar(select(Setting).where(Setting.key == "account_statuses"))
+        saved = setting.value if setting and isinstance(setting.value, dict) else {}
+        saved[account.id] = {
+            "status": login_status,
+            "checked_at": checked_at.isoformat(),
+            "message": message,
+        }
+        if setting is None:
+            db.add(Setting(key="account_statuses", value=saved))
+        else:
+            setting.value = saved
+        if login_status in {"login_required", "verification_required"}:
+            create_login_required_action(db, account.id)
+        db.commit()
+        return AccountRead(
+            platform=account.id,
+            name=account.name,
+            status=login_status,
+            checked_at=checked_at,
+            message=message,
+        )
 
     @app.get(
         "/qa-bank",

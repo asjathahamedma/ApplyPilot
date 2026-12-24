@@ -11,6 +11,7 @@ import {
   CircleHelp,
   Clock3,
   FileText,
+  Globe2,
   LayoutDashboard,
   Plus,
   Search,
@@ -46,6 +47,7 @@ const navigation = [
   { label: "Resumes", icon: FileText },
   { label: "Profile", icon: UserRound },
   { label: "Q&A bank", icon: BookOpen },
+  { label: "Accounts", icon: Globe2 },
 ];
 
 function initials(name: string) {
@@ -344,7 +346,7 @@ function App() {
           <p className="mt-6 text-center text-[10px] text-slate-400">
             Your workspace is local to this device. Take it one application at a time.
           </p>
-        </div> : page === "Job search" || page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><div className="rounded-xl border border-blue-100 bg-blue-50/70 p-6"><h1 className="text-[22px] font-bold">{page}</h1><p className="mt-2 text-[12px] text-slate-500">This workspace is ready for the next ApplyPilot phase.</p></div></div> : <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><WorkspacePage page={page as "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings"} /></div>}
+        </div> : page === "Job search" || page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><div className="rounded-xl border border-blue-100 bg-blue-50/70 p-6"><h1 className="text-[22px] font-bold">{page}</h1><p className="mt-2 text-[12px] text-slate-500">This workspace is ready for the next ApplyPilot phase.</p></div></div> : <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><WorkspacePage page={page as "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings" | "Accounts"} /></div>}
       </main>
     </div>
   );

@@ -88,6 +88,20 @@ class SecretTestResult(BaseModel):
     message: str
 
 
+class AccountRead(BaseModel):
+    platform: str
+    name: str
+    status: str
+    checked_at: datetime | None = None
+    message: str = ""
+
+
+class AccountLoginResult(BaseModel):
+    platform: str
+    status: str
+    message: str
+
+
 class JobRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
