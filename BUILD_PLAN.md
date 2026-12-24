@@ -13,7 +13,7 @@
 | 9. Resume tailoring | complete | Per-job resume tailoring, no-fabrication validation, optional cover letters, approval review |
 | 10. Dashboard | complete | All dashboard pages, themes, charts, logs and exports |
 | 11. Packaging | complete | PyInstaller, Inno Setup, CI and GitHub Releases |
-| 12. Tests and docs | pending | Backend/frontend/browser tests and documentation |
+| 12. Tests and docs | complete | Backend/frontend/browser tests, documentation, and CI checks |
 
 ## Commit checkpoints
 - [x] Commit Phase 1
@@ -27,7 +27,7 @@
 - [x] Commit Phase 9
 - [x] Commit Phase 10
 - [x] Commit Phase 11
-- [ ] Commit Phase 12
+- [x] Commit Phase 12
 
 ## Phase 1 delivery
 
@@ -207,3 +207,19 @@
 - Added Windows CI and tagged GitHub Release workflows for tests, frontend
   compilation, packaging, and publishing both release assets. See
   `docs/packaging.md` for local packaging prerequisites and commands.
+
+## Phase 12 delivery
+
+- Added focused backend tests for Q&A matching, scoring rules and AI blending,
+  no-fabrication validation, pending-action lifecycle safety, and SQLAlchemy
+  model defaults, constraints, and deletion behavior.
+- Added a Playwright Chromium integration test against the local generic-form
+  fixture covering safe field filling, a sensitive-question pause and human
+  resume, and explicit approval before submission. It skips locally when the
+  Playwright browser executable is absent; Windows CI installs Chromium before
+  running the test suite.
+- Added Vitest/jsdom component tests for required human answers and explicit
+  SEND confirmation for email approvals.
+- Added the root README, documentation index, architecture and user guides,
+  changelog, acceptance checklist, and CI workflow for backend lint/tests and
+  frontend lint/tests/build.

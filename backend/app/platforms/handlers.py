@@ -351,12 +351,10 @@ class TopJobsLKHandler(ApplicationHandler):
             )
         response = (action.details or {}).get("response", {})
         decision = response.get("decision")
-        approved = decision == "answer" and str(response.get("answer", "")).strip().casefold() in {
-            "send",
-            "approve",
-            "yes",
-            "send email",
-        }
+        approved = (
+            decision == "answer"
+            and str(response.get("answer", "")).strip().casefold() == "send"
+        )
         if decision in {"stop", "timeout"} or action.status == "timed_out":
             application.status = "stopped"
             application.form_state = {**(application.form_state or {}), "status": "stopped"}

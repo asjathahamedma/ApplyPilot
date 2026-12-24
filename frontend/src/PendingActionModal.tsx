@@ -107,7 +107,7 @@ export default function PendingActionModal({
     typeof action.details.question === "string" ||
     typeof action.details.field_label === "string";
   const approvalText = answer.trim().toLocaleLowerCase();
-  const validEmailApproval = ["send", "approve", "yes", "send email"].includes(approvalText);
+  const validEmailApproval = approvalText === "send";
   const answerDisabled =
     busy ||
     (action.action_type === "email_approval"
