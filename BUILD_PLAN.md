@@ -3,7 +3,7 @@
 | Phase | Status | Deliverables |
 |---|---|---|
 | 1. Skeleton | complete | Repository structure, SQLAlchemy/Alembic DB, FastAPI shell, desktop launcher, Vite/React dashboard |
-| 2. Profile and wizard | pending | Profile/Q&A/resume/settings models, wizard API and UI, keyring secrets |
+| 2. Profile and wizard | complete | First-run setup, profile/Q&A/resume/search APIs and screens, keyring-backed secrets |
 | 3. AI and resume parsing | pending | Provider abstraction, strict JSON, PDF parsing, tailoring-ready resume JSON |
 | 4. Browser and accounts | pending | Persistent Chrome profile, account connection/status, login detection |
 | 5. Pending actions | pending | Pause/resolve action API, WebSocket events, attention UI and notifications |
@@ -17,7 +17,7 @@
 
 ## Commit checkpoints
 - [x] Commit Phase 1
-- [ ] Commit Phase 2
+- [x] Commit Phase 2
 - [ ] Commit Phase 3
 - [ ] Commit Phase 4
 - [ ] Commit Phase 5
@@ -43,3 +43,17 @@
   placeholder. Runtime data defaults to `%APPDATA%/ApplyPilot` on Windows.
 - Phase 1 is a runnable foundation only; platform automation and the later
   workflow phases are not included.
+
+## Phase 2 delivery
+
+- Added an onboarding wizard for resume upload, profile details, prefilled
+  application answers, optional AI provider keys and Gmail app password, account
+  connection placeholders, and an initial saved search.
+- Added authenticated CRUD APIs and workspace screens for profile details,
+  Q&A entries, resume files, and search preferences. Resume uploads are limited
+  to PDF, Word, and RTF documents up to 20 MB and remain in local app data.
+- Stored provider keys and the optional Gmail app password only through the
+  operating-system keyring (Windows Credential Manager on Windows); insecure
+  file keyring backends are rejected. Provider test buttons verify API access.
+- Account sign-in, resume parsing, job discovery, and application automation
+  remain future-phase work.

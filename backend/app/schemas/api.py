@@ -24,6 +24,70 @@ class ProfileRead(ProfilePayload):
     updated_at: datetime
 
 
+class QABankPayload(BaseModel):
+    question: str = Field(min_length=1, max_length=5000)
+    answer: str = Field(default="", max_length=20000)
+    category: str = Field(default="general", max_length=100)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+
+
+class QABankRead(QABankPayload):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class SearchConfigPayload(BaseModel):
+    name: str = Field(default="New search", max_length=200)
+    enabled: bool = False
+    platform: str = Field(default="manual", max_length=100)
+    keywords: list[str] = Field(default_factory=list, max_length=50)
+    locations: list[str] = Field(default_factory=list, max_length=50)
+    job_titles: list[str] = Field(default_factory=list, max_length=50)
+    filters: dict[str, Any] = Field(default_factory=dict)
+
+
+class SearchConfigRead(SearchConfigPayload):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResumeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    original_filename: str
+    mime_type: str
+    is_primary: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResumeUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class SecretPayload(BaseModel):
+    value: str = Field(min_length=1, max_length=10000)
+
+
+class SecretStatus(BaseModel):
+    name: str
+    configured: bool
+
+
+class SecretTestResult(BaseModel):
+    configured: bool
+    valid: bool
+    message: str
+
+
 class JobRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -1,16 +1,32 @@
 import secrets
+import mimetypes
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+import httpx
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from backend.app.db.base import Base
 from backend.app.db.session import engine as default_engine, get_db, make_engine
-from backend.app.models import Application, Job, PendingAction, Profile, Setting
+from backend.app.config import settings
+from backend.app.models import (
+    Application,
+    Job,
+    PendingAction,
+    Profile,
+    QABank,
+    Resume,
+    SearchConfig,
+    Setting,
+)
+from backend.app.services.secret_store import read_secret, remove_secret, save_secret
 from backend.app.schemas.api import (
     HealthRead,
     JobRead,
@@ -18,10 +34,31 @@ from backend.app.schemas.api import (
     PendingActionUpdate,
     ProfilePayload,
     ProfileRead,
+    QABankPayload,
+    QABankRead,
+    ResumeRead,
+    ResumeUpdate,
+    SearchConfigPayload,
+    SearchConfigRead,
+    SecretPayload,
+    SecretStatus,
+    SecretTestResult,
     SettingRead,
     SettingUpdate,
     StatusRead,
 )
+
+_SECRET_NAMES = {"openai", "anthropic", "google", "gmail_app_password"}
+_API_PROVIDERS = {"openai", "anthropic", "google"}
+_RESUME_EXTENSIONS = {".pdf", ".doc", ".docx", ".rtf"}
+_MAX_RESUME_SIZE = 20 * 1024 * 1024
+_DEFAULT_QA = [
+    ("Why are you interested in this role?", "I’m excited to bring my experience to a team where I can make a meaningful impact and continue growing.", "motivation"),
+    ("What are your greatest strengths?", "I combine thoughtful problem-solving with clear communication and reliable follow-through.", "strengths"),
+    ("What are your salary expectations?", "I’m open to discussing a fair, market-aligned range based on the role and overall compensation.", "compensation"),
+    ("When could you start?", "I can discuss a start date that works for the team and my current commitments.", "availability"),
+    ("Will you require visa sponsorship?", "Please update this answer to reflect your current work authorization.", "eligibility"),
+]
 
 
 def _check_api_token(
@@ -35,12 +72,18 @@ def _check_api_token(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API token")
 
 
-def create_app(api_token: str | None = None, db_engine: Engine | None = None) -> FastAPI:
+def create_app(
+    api_token: str | None = None,
+    db_engine: Engine | None = None,
+    storage_dir: Path | None = None,
+) -> FastAPI:
     app_engine = db_engine or default_engine
+    data_dir = (storage_dir or settings.app_data_dir).resolve()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         Base.metadata.create_all(bind=app_engine)
+        (data_dir / "resumes").mkdir(parents=True, exist_ok=True)
         yield
 
     app = FastAPI(
@@ -51,6 +94,7 @@ def create_app(api_token: str | None = None, db_engine: Engine | None = None) ->
     )
     app.state.api_token = api_token
     app.state.database_engine = app_engine
+    app.state.data_dir = data_dir
 
     def session_override():
         yield from _session_for_engine(app_engine)
@@ -59,7 +103,7 @@ def create_app(api_token: str | None = None, db_engine: Engine | None = None) ->
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "null"],
-        allow_methods=["GET", "PUT", "PATCH", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "X-ApplyPilot-Token"],
     )
 
@@ -201,6 +245,382 @@ def create_app(api_token: str | None = None, db_engine: Engine | None = None) ->
             db.delete(setting)
             db.commit()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get(
+        "/qa-bank",
+        response_model=list[QABankRead],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_qa(db: Annotated[Session, Depends(get_db)]) -> list[QABank]:
+        rows = list(db.scalars(select(QABank).order_by(QABank.created_at, QABank.id)))
+        seed_marker = db.scalar(select(Setting).where(Setting.key == "qa_seeded"))
+        if not rows and seed_marker is None:
+            rows = [
+                QABank(question=question, answer=answer, category=category, tags=[])
+                for question, answer, category in _DEFAULT_QA
+            ]
+            db.add_all(rows)
+            db.add(Setting(key="qa_seeded", value=True))
+            db.commit()
+            for row in rows:
+                db.refresh(row)
+        return rows
+
+    @app.post(
+        "/qa-bank",
+        response_model=QABankRead,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def create_qa(payload: QABankPayload, db: Annotated[Session, Depends(get_db)]) -> QABank:
+        item = QABank(**payload.model_dump())
+        db.add(item)
+        db.commit()
+        db.refresh(item)
+        return item
+
+    @app.put(
+        "/qa-bank/{item_id}",
+        response_model=QABankRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def update_qa(
+        item_id: int, payload: QABankPayload, db: Annotated[Session, Depends(get_db)]
+    ) -> QABank:
+        item = db.get(QABank, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Answer not found")
+        for key, value in payload.model_dump().items():
+            setattr(item, key, value)
+        db.commit()
+        db.refresh(item)
+        return item
+
+    @app.delete(
+        "/qa-bank/{item_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def delete_qa(item_id: int, db: Annotated[Session, Depends(get_db)]) -> Response:
+        item = db.get(QABank, item_id)
+        if item is not None:
+            db.delete(item)
+            db.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get(
+        "/resumes",
+        response_model=list[ResumeRead],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_resumes(db: Annotated[Session, Depends(get_db)]) -> list[Resume]:
+        return list(
+            db.scalars(
+                select(Resume).order_by(Resume.is_primary.desc(), Resume.created_at.desc())
+            )
+        )
+
+    @app.post(
+        "/resumes",
+        response_model=ResumeRead,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(_check_api_token)],
+    )
+    async def upload_resume(
+        request: Request,
+        file: Annotated[UploadFile, File()],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> Resume:
+        original_filename = (file.filename or "resume").replace("\\", "/").rsplit("/", 1)[-1]
+        original_filename = "".join(
+            character for character in original_filename if character >= " " and character != "\x7f"
+        ).strip()
+        extension = Path(original_filename).suffix.lower()
+        if extension not in _RESUME_EXTENSIONS:
+            raise HTTPException(status_code=415, detail="Upload a PDF, Word, or RTF resume")
+        if not original_filename or len(original_filename) > 500:
+            raise HTTPException(status_code=400, detail="Invalid filename")
+
+        resume_dir = request.app.state.data_dir / "resumes"
+        resume_dir.mkdir(parents=True, exist_ok=True)
+        stored_name = f"{uuid.uuid4().hex}{extension}"
+        final_path = resume_dir / stored_name
+        partial_path = resume_dir / f"{stored_name}.part"
+        size = 0
+        try:
+            with partial_path.open("wb") as destination:
+                while chunk := await file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > _MAX_RESUME_SIZE:
+                        raise HTTPException(status_code=413, detail="Resume must be 20 MB or smaller")
+                    destination.write(chunk)
+            if size == 0:
+                raise HTTPException(status_code=400, detail="The selected file is empty")
+            partial_path.replace(final_path)
+        except Exception:
+            partial_path.unlink(missing_ok=True)
+            final_path.unlink(missing_ok=True)
+            raise
+        finally:
+            await file.close()
+
+        is_primary = (
+            db.scalar(
+                select(func.count())
+                .select_from(Resume)
+                .where(Resume.is_primary.is_(True))
+            )
+            == 0
+        )
+        resume = Resume(
+            title=Path(original_filename).stem[:200] or "My resume",
+            original_filename=original_filename,
+            file_path=str(final_path),
+            mime_type=mimetypes.guess_type(original_filename)[0] or "application/octet-stream",
+            is_primary=is_primary,
+        )
+        db.add(resume)
+        try:
+            db.commit()
+            db.refresh(resume)
+        except Exception:
+            db.rollback()
+            final_path.unlink(missing_ok=True)
+            raise
+        return resume
+
+    @app.patch(
+        "/resumes/{resume_id}",
+        response_model=ResumeRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def update_resume(
+        resume_id: int, payload: ResumeUpdate, db: Annotated[Session, Depends(get_db)]
+    ) -> Resume:
+        resume = db.get(Resume, resume_id)
+        if resume is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        resume.title = payload.title.strip()
+        db.commit()
+        db.refresh(resume)
+        return resume
+
+    @app.get(
+        "/resumes/{resume_id}/file",
+        dependencies=[Depends(_check_api_token)],
+    )
+    def download_resume(
+        resume_id: int, request: Request, db: Annotated[Session, Depends(get_db)]
+    ) -> FileResponse:
+        resume = db.get(Resume, resume_id)
+        if resume is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        file_path = Path(resume.file_path).resolve()
+        resume_root = (request.app.state.data_dir / "resumes").resolve()
+        if file_path.parent != resume_root or not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Resume file not found")
+        return FileResponse(
+            file_path,
+            media_type=resume.mime_type,
+            filename=resume.original_filename,
+        )
+
+    @app.post(
+        "/resumes/{resume_id}/primary",
+        response_model=ResumeRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def set_primary_resume(
+        resume_id: int, db: Annotated[Session, Depends(get_db)]
+    ) -> Resume:
+        resume = db.get(Resume, resume_id)
+        if resume is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        for item in db.scalars(select(Resume)):
+            item.is_primary = item.id == resume_id
+        db.commit()
+        db.refresh(resume)
+        return resume
+
+    @app.delete(
+        "/resumes/{resume_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def delete_resume(
+        resume_id: int, request: Request, db: Annotated[Session, Depends(get_db)]
+    ) -> Response:
+        resume = db.get(Resume, resume_id)
+        if resume is not None:
+            was_primary = resume.is_primary
+            file_path = Path(resume.file_path)
+            resume_root = (request.app.state.data_dir / "resumes").resolve()
+            db.delete(resume)
+            db.flush()
+            if was_primary:
+                replacement = db.scalar(select(Resume).order_by(Resume.created_at, Resume.id).limit(1))
+                if replacement is not None:
+                    replacement.is_primary = True
+            db.commit()
+            if file_path.resolve().parent == resume_root:
+                try:
+                    file_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get(
+        "/search-configs",
+        response_model=list[SearchConfigRead],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_search_configs(db: Annotated[Session, Depends(get_db)]) -> list[SearchConfig]:
+        return list(db.scalars(select(SearchConfig).order_by(SearchConfig.created_at.desc())))
+
+    @app.post(
+        "/search-configs",
+        response_model=SearchConfigRead,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def create_search_config(
+        payload: SearchConfigPayload, db: Annotated[Session, Depends(get_db)]
+    ) -> SearchConfig:
+        config = SearchConfig(**payload.model_dump())
+        db.add(config)
+        db.commit()
+        db.refresh(config)
+        return config
+
+    @app.put(
+        "/search-configs/{config_id}",
+        response_model=SearchConfigRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def update_search_config(
+        config_id: int,
+        payload: SearchConfigPayload,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> SearchConfig:
+        config = db.get(SearchConfig, config_id)
+        if config is None:
+            raise HTTPException(status_code=404, detail="Search configuration not found")
+        for key, value in payload.model_dump().items():
+            setattr(config, key, value)
+        db.commit()
+        db.refresh(config)
+        return config
+
+    @app.delete(
+        "/search-configs/{config_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def delete_search_config(
+        config_id: int, db: Annotated[Session, Depends(get_db)]
+    ) -> Response:
+        config = db.get(SearchConfig, config_id)
+        if config is not None:
+            db.delete(config)
+            db.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get(
+        "/secrets",
+        response_model=list[SecretStatus],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_secret_statuses() -> list[SecretStatus]:
+        try:
+            return [
+                SecretStatus(name=name, configured=read_secret(name) is not None)
+                for name in sorted(_SECRET_NAMES)
+            ]
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="Secure credential storage is unavailable"
+            ) from exc
+
+    @app.put(
+        "/secrets/{name}",
+        response_model=SecretStatus,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def store_secret(name: str, payload: SecretPayload) -> SecretStatus:
+        if name not in _SECRET_NAMES:
+            raise HTTPException(status_code=404, detail="Unknown credential")
+        try:
+            save_secret(name, payload.value)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="Secure credential storage is unavailable"
+            ) from exc
+        return SecretStatus(name=name, configured=True)
+
+    @app.delete(
+        "/secrets/{name}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def delete_secret(name: str) -> Response:
+        if name not in _SECRET_NAMES:
+            raise HTTPException(status_code=404, detail="Unknown credential")
+        try:
+            remove_secret(name)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="Secure credential storage is unavailable"
+            ) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/secrets/{provider}/test",
+        response_model=SecretTestResult,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def test_api_secret(provider: str) -> SecretTestResult:
+        if provider not in _API_PROVIDERS:
+            raise HTTPException(status_code=404, detail="Unknown API provider")
+        try:
+            api_key = read_secret(provider)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="Secure credential storage is unavailable"
+            ) from exc
+        if not api_key:
+            raise HTTPException(status_code=404, detail="Save an API key before testing it")
+        try:
+            if provider == "openai":
+                response = httpx.get(
+                    "https://api.openai.com/v1/models",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    timeout=10,
+                )
+            elif provider == "anthropic":
+                response = httpx.get(
+                    "https://api.anthropic.com/v1/models",
+                    headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                    timeout=10,
+                )
+            else:
+                response = httpx.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    params={"key": api_key},
+                    timeout=10,
+                )
+        except httpx.RequestError:
+            return SecretTestResult(
+                configured=True, valid=False, message="Could not reach the provider. Check your connection."
+            )
+        if 200 <= response.status_code < 300:
+            return SecretTestResult(configured=True, valid=True, message="Connection verified.")
+        if response.status_code in (401, 403):
+            return SecretTestResult(configured=True, valid=False, message="The provider rejected this key.")
+        return SecretTestResult(
+            configured=True,
+            valid=False,
+            message=f"Provider check failed (HTTP {response.status_code}).",
+        )
 
     return app
 

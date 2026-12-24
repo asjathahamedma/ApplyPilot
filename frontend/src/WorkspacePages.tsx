@@ -1,0 +1,302 @@
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Check,
+  CirclePlus,
+  Download,
+  FileText,
+  KeyRound,
+  LoaderCircle,
+  MapPin,
+  Pencil,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+
+import {
+  createQA,
+  createSearchConfig,
+  downloadResume,
+  deleteQA,
+  deleteResume,
+  deleteSearchConfig,
+  deleteSecret,
+  getProfile,
+  getQABank,
+  getResumes,
+  getSearchConfigs,
+  getSecretStatuses,
+  renameResume,
+  saveProfile,
+  saveQA,
+  saveSearchConfig,
+  saveSecret,
+  setPrimaryResume,
+  testSecret,
+  uploadResume,
+  type Profile,
+  type QAEntry,
+  type QAInput,
+  type Resume,
+  type SearchConfig,
+  type SearchConfigInput,
+} from "./api";
+
+type Page = "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings";
+const inputClass =
+  "mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[13px] outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50";
+const labelClass = "block text-[12px] font-semibold text-slate-600";
+
+const emptyProfile: Profile = {
+  full_name: "",
+  email: "",
+  phone: "",
+  location: "",
+  headline: "",
+  summary: "",
+  linkedin_url: "",
+  portfolio_url: "",
+  years_experience: null,
+};
+
+function PageHeader({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle: string; action?: React.ReactNode }) {
+  return <div className="mb-6 flex flex-wrap items-end justify-between gap-4"><div><p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.15em] text-accent">{eyebrow}</p><h1 className="text-[26px] font-bold tracking-tight">{title}</h1><p className="mt-1.5 text-[12px] text-slate-500">{subtitle}</p></div>{action}</div>;
+}
+
+function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return <section className={`rounded-xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6 ${className}`}>{children}</section>;
+}
+
+function Feedback({ error, success }: { error?: string; success?: string }) {
+  if (!error && !success) return null;
+  return <p role={error ? "alert" : "status"} className={`mt-4 rounded-lg px-3 py-2.5 text-[11px] ${error ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>{error ?? success}</p>;
+}
+
+function ProfilePage() {
+  const client = useQueryClient();
+  const profileQuery = useQuery({ queryKey: ["profile"], queryFn: getProfile });
+  const [profile, setProfile] = useState<Profile>(emptyProfile);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (profileQuery.data) setProfile({ ...emptyProfile, ...profileQuery.data });
+  }, [profileQuery.data]);
+  const save = useMutation({
+    mutationFn: saveProfile,
+    onSuccess: async (saved) => {
+      setProfile({ ...emptyProfile, ...saved });
+      setNotice("Your profile has been saved.");
+      setError("");
+      await client.invalidateQueries({ queryKey: ["profile"] });
+    },
+    onError: (reason) => setError(reason instanceof Error ? reason.message : "Could not save your profile."),
+  });
+  const set = (key: keyof Profile, value: string | number | null) =>
+    setProfile((current) => ({ ...current, [key]: value }));
+  return <div className="mx-auto max-w-[1000px]">
+    <PageHeader eyebrow="Your details" title="Profile" subtitle="Keep your contact details and professional story ready to use." />
+    <Card>
+      {profileQuery.isLoading ? <Loading /> : <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Full name" value={profile.full_name} onChange={(value) => set("full_name", value)} placeholder="Your name" />
+        <Field label="Email address" type="email" value={profile.email} onChange={(value) => set("email", value)} placeholder="you@example.com" />
+        <Field label="Phone" value={profile.phone} onChange={(value) => set("phone", value)} placeholder="Phone number" />
+        <Field label="Location" value={profile.location} onChange={(value) => set("location", value)} placeholder="City, country" />
+        <Field label="Professional headline" value={profile.headline} onChange={(value) => set("headline", value)} placeholder="Role · area of expertise" />
+        <Field label="Years of experience" type="number" min="0" value={profile.years_experience?.toString() ?? ""} onChange={(value) => set("years_experience", value ? Number(value) : null)} placeholder="e.g. 5" />
+        <Field label="LinkedIn profile" value={profile.linkedin_url} onChange={(value) => set("linkedin_url", value)} placeholder="https://linkedin.com/in/…" />
+        <Field label="Portfolio or website" value={profile.portfolio_url} onChange={(value) => set("portfolio_url", value)} placeholder="https://…" />
+        <label className={`${labelClass} sm:col-span-2`}>Professional summary<textarea className={inputClass} rows={5} value={profile.summary} onChange={(event) => set("summary", event.target.value)} placeholder="A few sentences about your experience, strengths, and goals." /></label>
+      </div>}
+      <Feedback error={error} success={notice} />
+      <div className="mt-5 flex justify-end"><button type="button" disabled={save.isPending} onClick={() => save.mutate(profile)} className="rounded-lg bg-accent px-4 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700 disabled:opacity-50">{save.isPending ? "Saving…" : "Save profile"}</button></div>
+    </Card>
+  </div>;
+}
+
+function QABankPage() {
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: ["qa-bank"], queryFn: getQABank });
+  const [editing, setEditing] = useState<number | "new" | null>(null);
+  const [draft, setDraft] = useState<QAInput>(emptyQA());
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: async () => editing === "new" ? createQA(draft) : saveQA(editing!, draft),
+    onSuccess: async () => { setEditing(null); setError(""); await client.invalidateQueries({ queryKey: ["qa-bank"] }); },
+    onError: (reason) => setError(reason instanceof Error ? reason.message : "Could not save this answer."),
+  });
+  const remove = useMutation({ mutationFn: deleteQA, onSuccess: () => client.invalidateQueries({ queryKey: ["qa-bank"] }) });
+  function edit(entry?: QAEntry) {
+    setDraft(entry ? { question: entry.question, answer: entry.answer, category: entry.category, tags: entry.tags } : emptyQA());
+    setEditing(entry?.id ?? "new");
+    setError("");
+  }
+  return <div className="mx-auto max-w-[1000px]">
+    <PageHeader eyebrow="Your personal library" title="Q&A bank" subtitle="Reuse thoughtful answers to common application questions." action={<button type="button" onClick={() => edit()} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700"><Plus size={14} /> Add answer</button>} />
+    {editing !== null && <Card className="mb-4 border-blue-100">
+      <h2 className="text-[13px] font-bold">{editing === "new" ? "Add a question and answer" : "Edit answer"}</h2>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <label className={`${labelClass} sm:col-span-2`}>Question<input className={inputClass} value={draft.question} onChange={(event) => setDraft({ ...draft, question: event.target.value })} /></label>
+        <label className={`${labelClass} sm:col-span-2`}>Your answer<textarea className={inputClass} rows={4} value={draft.answer} onChange={(event) => setDraft({ ...draft, answer: event.target.value })} /></label>
+        <Field label="Category" value={draft.category} onChange={(value) => setDraft({ ...draft, category: value })} placeholder="general" />
+        <Field label="Tags (comma separated)" value={draft.tags.join(", ")} onChange={(value) => setDraft({ ...draft, tags: value.split(",").map((tag) => tag.trim()).filter(Boolean) })} placeholder="leadership, teamwork" />
+      </div>
+      <Feedback error={error} />
+      <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setEditing(null)} className="rounded-lg px-3 py-2 text-[11px] font-semibold text-slate-500 hover:bg-slate-50">Cancel</button><button type="button" disabled={save.isPending || !draft.question.trim()} onClick={() => save.mutate()} className="rounded-lg bg-accent px-4 py-2 text-[11px] font-semibold text-white disabled:opacity-40">{save.isPending ? "Saving…" : "Save answer"}</button></div>
+    </Card>}
+    {query.isLoading ? <Loading /> : (query.data ?? []).length ? <div className="space-y-3">{query.data?.map((entry) => <Card key={entry.id} className="p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-4"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="text-[13px] font-bold">{entry.question}</h2><span className="rounded-full bg-blue-50 px-2 py-0.5 text-[9px] font-semibold capitalize text-accent">{entry.category}</span></div><p className="mt-2 whitespace-pre-line text-[12px] leading-relaxed text-slate-500">{entry.answer || <span className="italic text-slate-400">No answer added yet.</span>}</p>{entry.tags.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{entry.tags.map((tag) => <span key={tag} className="rounded-full bg-slate-100 px-2 py-1 text-[9px] text-slate-500">{tag}</span>)}</div>}</div><div className="flex shrink-0 gap-1"><IconButton label="Edit answer" onClick={() => edit(entry)}><Pencil size={14} /></IconButton><IconButton label="Delete answer" onClick={() => remove.mutate(entry.id)}><Trash2 size={14} /></IconButton></div></div>
+    </Card>)}</div> : <Empty icon={<Check size={18} />} title="Your answer bank is ready" detail="Add a question to create your first reusable answer." />}
+  </div>;
+}
+
+function ResumesPage() {
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: ["resumes"], queryFn: getResumes });
+  const [error, setError] = useState("");
+  const upload = useMutation({ mutationFn: uploadResume, onSuccess: () => { setError(""); void client.invalidateQueries({ queryKey: ["resumes"] }); }, onError: (reason) => setError(reason instanceof Error ? reason.message : "Could not upload the resume.") });
+  const primary = useMutation({ mutationFn: setPrimaryResume, onSuccess: () => client.invalidateQueries({ queryKey: ["resumes"] }) });
+  const remove = useMutation({ mutationFn: deleteResume, onSuccess: () => client.invalidateQueries({ queryKey: ["resumes"] }) });
+  const rename = useMutation({ mutationFn: ({ id, title }: { id: number; title: string }) => renameResume(id, title), onSuccess: () => client.invalidateQueries({ queryKey: ["resumes"] }) });
+  return <div className="mx-auto max-w-[1000px]">
+    <PageHeader eyebrow="Your documents" title="Resumes" subtitle="Keep your resume versions in one secure, local place." action={<label className={`inline-flex cursor-pointer items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700 ${upload.isPending ? "opacity-50" : ""}`}><input type="file" accept=".pdf,.doc,.docx,.rtf" className="sr-only" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; if (file) upload.mutate(file); event.target.value = ""; }} />{upload.isPending ? <LoaderCircle size={14} className="animate-spin" /> : <CirclePlus size={14} />} Upload resume</label>} />
+    <Feedback error={error} success={upload.isSuccess ? "Resume uploaded. It is stored on this device." : undefined} />
+    {query.isLoading ? <Loading /> : (query.data ?? []).length ? <div className="mt-4 space-y-3">{query.data?.map((resume) => <ResumeRow key={resume.id} resume={resume} onPrimary={() => primary.mutate(resume.id)} onDelete={() => remove.mutate(resume.id)} onRename={(title) => rename.mutate({ id: resume.id, title })} />)}</div> : <Empty icon={<FileText size={18} />} title="No resumes uploaded yet" detail="Upload a PDF, Word, or RTF resume, up to 20 MB." />}
+    <p className="mt-4 text-[10px] text-slate-400">Resume contents are not parsed or sent anywhere in this setup phase.</p>
+  </div>;
+}
+
+function ResumeRow({ resume, onPrimary, onDelete, onRename }: { resume: Resume; onPrimary: () => void; onDelete: () => void; onRename: (title: string) => void }) {
+  const [title, setTitle] = useState(resume.title);
+  const [editing, setEditing] = useState(false);
+  return <Card className="p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-4"><div className="flex min-w-0 items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-accent"><FileText size={18} /></span><div className="min-w-0">{editing ? <div className="flex gap-2"><input aria-label="Resume title" className="rounded border border-slate-200 px-2 py-1 text-[12px]" value={title} onChange={(event) => setTitle(event.target.value)} /><button type="button" aria-label="Save resume title" onClick={() => { onRename(title); setEditing(false); }} className="text-emerald-600"><Check size={15} /></button></div> : <p className="truncate text-[12px] font-semibold">{resume.title}</p>}<p className="mt-1 truncate text-[10px] text-slate-400">{resume.original_filename} · Added {new Date(resume.created_at).toLocaleDateString()}</p></div></div><div className="flex items-center gap-2">{resume.is_primary ? <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[9px] font-semibold text-emerald-700">Primary resume</span> : <button type="button" onClick={onPrimary} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Make primary</button>}<IconButton label="Download resume" onClick={() => void downloadResume(resume.id, resume.original_filename)}><Download size={14} /></IconButton><IconButton label="Rename resume" onClick={() => setEditing(true)}><Pencil size={14} /></IconButton><IconButton label="Delete resume" onClick={onDelete}><Trash2 size={14} /></IconButton></div></div></Card>;
+}
+
+const emptySearch: SearchConfigInput = { name: "My job search", enabled: false, platform: "manual", keywords: [], locations: [], job_titles: [], filters: {} };
+
+function SearchSettingsPage() {
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: ["search-configs"], queryFn: getSearchConfigs });
+  const [draft, setDraft] = useState<SearchConfigInput>(emptySearch);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const save = useMutation({
+    mutationFn: () => editing === null ? createSearchConfig(draft) : saveSearchConfig(editing, draft),
+    onSuccess: async () => { setDraft(emptySearch); setEditing(null); setError(""); setSuccess("Search preferences saved."); await client.invalidateQueries({ queryKey: ["search-configs"] }); },
+    onError: (reason) => setError(reason instanceof Error ? reason.message : "Could not save search preferences."),
+  });
+  const remove = useMutation({ mutationFn: deleteSearchConfig, onSuccess: () => client.invalidateQueries({ queryKey: ["search-configs"] }) });
+  function edit(item: SearchConfig) {
+    setDraft({ name: item.name, enabled: item.enabled, platform: item.platform, keywords: item.keywords, locations: item.locations, job_titles: item.job_titles, filters: item.filters });
+    setEditing(item.id);
+    setSuccess("");
+  }
+  return <div className="mx-auto max-w-[1000px]">
+    <PageHeader eyebrow="Plan your next move" title="Search settings" subtitle="Choose what you want to find. Searches are saved as drafts for now." action={<button type="button" onClick={() => { setDraft(emptySearch); setEditing(null); }} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700"><Plus size={14} /> New search</button>} />
+    <Card className="mb-5">
+      <div className="mb-4 flex items-start gap-2.5"><span className="grid h-8 w-8 place-items-center rounded-lg bg-blue-50 text-accent"><Search size={16} /></span><div><h2 className="text-[13px] font-bold">{editing === null ? "Search preferences" : "Edit search preferences"}</h2><p className="mt-1 text-[10px] text-slate-400">Job discovery is not active yet. Your preferences are saved locally.</p></div></div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Search name" value={draft.name} onChange={(value) => setDraft({ ...draft, name: value })} />
+        <label className={labelClass}>Job platform<select className={inputClass} value={draft.platform} onChange={(event) => setDraft({ ...draft, platform: event.target.value })}><option value="manual">Any platform</option><option value="linkedin">LinkedIn</option><option value="indeed">Indeed</option><option value="glassdoor">Glassdoor</option><option value="company_site">Company career sites</option></select></label>
+        <Field label="Keywords (comma separated)" value={draft.keywords.join(", ")} onChange={(value) => setDraft({ ...draft, keywords: splitList(value) })} placeholder="Product designer, UX research" />
+        <Field label="Locations (comma separated)" value={draft.locations.join(", ")} onChange={(value) => setDraft({ ...draft, locations: splitList(value) })} placeholder="Remote, New York" />
+        <Field label="Job titles (comma separated)" value={draft.job_titles.join(", ")} onChange={(value) => setDraft({ ...draft, job_titles: splitList(value) })} placeholder="Senior designer, UX lead" />
+        <label className="flex items-center gap-2 self-center text-[11px] font-medium text-slate-600"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} className="h-4 w-4 rounded border-slate-300 text-accent focus:ring-accent" />Mark as an active preference</label>
+      </div>
+      <Feedback error={error} success={success} />
+      <div className="mt-5 flex justify-end gap-2">{editing !== null && <button type="button" onClick={() => { setEditing(null); setDraft(emptySearch); }} className="rounded-lg px-3 py-2 text-[11px] font-semibold text-slate-500">Cancel</button>}<button type="button" disabled={save.isPending || !draft.name.trim()} onClick={() => save.mutate()} className="rounded-lg bg-accent px-4 py-2.5 text-[11px] font-semibold text-white disabled:opacity-40">{save.isPending ? "Saving…" : "Save search"}</button></div>
+    </Card>
+    <h2 className="mb-3 text-[12px] font-bold">Saved searches <span className="font-medium text-slate-400">({query.data?.length ?? 0})</span></h2>
+    {query.isLoading ? <Loading /> : (query.data ?? []).length ? <div className="space-y-3">{query.data?.map((item) => <SearchRow key={item.id} item={item} onEdit={() => edit(item)} onDelete={() => remove.mutate(item.id)} />)}</div> : <Empty icon={<Search size={18} />} title="No saved searches" detail="Create a search above to save your first set of preferences." />}
+  </div>;
+}
+
+function SearchRow({ item, onEdit, onDelete }: { item: SearchConfig; onEdit: () => void; onDelete: () => void }) {
+  const details = useMemo(() => [...item.keywords, ...item.locations].slice(0, 5), [item.keywords, item.locations]);
+  return <Card className="p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="text-[12px] font-bold">{item.name}</h3><span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold ${item.enabled ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{item.enabled ? "Active preference" : "Draft"}</span><span className="rounded-full bg-blue-50 px-2 py-0.5 text-[9px] font-semibold capitalize text-accent">{item.platform.replaceAll("_", " ")}</span></div><div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">{details.map((part) => <span key={part} className="inline-flex items-center gap-1 text-[10px] text-slate-400">{item.locations.includes(part) ? <MapPin size={11} /> : <Search size={10} />}{part}</span>)}</div></div><div className="flex gap-1"><IconButton label="Edit search" onClick={onEdit}><Pencil size={14} /></IconButton><IconButton label="Delete search" onClick={onDelete}><Trash2 size={14} /></IconButton></div></div></Card>;
+}
+
+function SettingsPage() {
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: ["secrets"], queryFn: getSecretStatuses });
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [feedback, setFeedback] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const apiProviders = [{ key: "openai", title: "OpenAI", note: "Model access key" }, { key: "anthropic", title: "Anthropic", note: "Claude API key" }, { key: "google", title: "Google AI", note: "Gemini API key" }];
+  const isSaved = (key: string) => query.data?.some((secret) => secret.name === key && secret.configured) ?? false;
+  async function run(key: string, test: boolean) {
+    setBusy(key);
+    setFeedback((current) => ({ ...current, [key]: "" }));
+    try {
+      if (values[key]?.trim()) {
+        await saveSecret(key, values[key].trim());
+        setValues((current) => ({ ...current, [key]: "" }));
+        await client.invalidateQueries({ queryKey: ["secrets"] });
+      }
+      if (test) {
+        const result = await testSecret(key);
+        setFeedback((current) => ({ ...current, [key]: result.message }));
+      } else setFeedback((current) => ({ ...current, [key]: "Password saved securely." }));
+    } catch (reason) {
+      setFeedback((current) => ({ ...current, [key]: reason instanceof Error ? reason.message : "Could not save this credential." }));
+    } finally { setBusy(null); }
+  }
+  async function remove(key: string) {
+    setBusy(key);
+    try { await deleteSecret(key); await client.invalidateQueries({ queryKey: ["secrets"] }); setFeedback((current) => ({ ...current, [key]: "Credential removed." })); }
+    catch (reason) { setFeedback((current) => ({ ...current, [key]: reason instanceof Error ? reason.message : "Could not remove this credential." })); }
+    finally { setBusy(null); }
+  }
+  return <div className="mx-auto max-w-[1000px]">
+    <PageHeader eyebrow="Keep your workspace safe" title="Settings" subtitle="Manage credentials stored in your operating system’s credential manager." />
+    <div className="mb-4 flex items-start gap-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-4"><ShieldCheck size={18} className="mt-0.5 text-emerald-600" /><p className="text-[11px] leading-relaxed text-emerald-800"><strong>Secrets are not stored in the database or files.</strong> ApplyPilot uses the system keyring (Windows Credential Manager on Windows). Without an available secure keyring, credentials cannot be saved.</p></div>
+    <Card className="mb-4">
+      <div className="mb-4 flex items-center gap-2"><KeyRound size={16} className="text-accent" /><h2 className="text-[13px] font-bold">AI provider keys</h2></div>
+      <div className="space-y-4">{apiProviders.map(({ key, title, note }) => <div key={key} className="rounded-lg border border-slate-100 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-[12px] font-semibold">{title}</p><p className="mt-0.5 text-[10px] text-slate-400">{isSaved(key) ? "Key stored securely" : note}</p></div>{isSaved(key) && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600"><Check size={13} /> Connected</span>}</div>
+        <div className="mt-3 flex flex-wrap gap-2"><input type="password" autoComplete="new-password" className={`${inputClass} mt-0 min-w-[200px] flex-1`} value={values[key] ?? ""} onChange={(event) => setValues({ ...values, [key]: event.target.value })} placeholder={isSaved(key) ? "Enter a new key to replace" : "Paste your API key"} /><button type="button" disabled={busy !== null || (!values[key]?.trim() && !isSaved(key))} onClick={() => void run(key, true)} className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-600 disabled:opacity-40">{busy === key ? "Checking…" : values[key]?.trim() ? "Save & test" : "Test key"}</button>{isSaved(key) && <button type="button" disabled={busy !== null} onClick={() => void remove(key)} className="rounded-lg px-3 py-2 text-[10px] font-semibold text-rose-600 hover:bg-rose-50">Remove</button>}</div>
+        {feedback[key] && <p className="mt-2 text-[10px] text-slate-500">{feedback[key]}</p>}
+      </div>)}</div>
+    </Card>
+    <Card>
+      <div className="mb-3 flex items-center gap-2"><KeyRound size={16} className="text-accent" /><h2 className="text-[13px] font-bold">Gmail app password</h2><span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-semibold text-slate-500">Optional</span></div>
+      <p className="mb-4 text-[11px] leading-relaxed text-slate-500">Use an app password created in Google Account settings, not your regular account password. Email integration is not active yet.</p>
+      <div className="flex flex-wrap gap-2"><input type="password" autoComplete="new-password" className={`${inputClass} mt-0 min-w-[200px] flex-1`} value={values.gmail_app_password ?? ""} onChange={(event) => setValues({ ...values, gmail_app_password: event.target.value })} placeholder={isSaved("gmail_app_password") ? "Password stored securely" : "App password"} /><button type="button" disabled={busy !== null || !values.gmail_app_password?.trim()} onClick={() => void run("gmail_app_password", false)} className="rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-40">Save securely</button>{isSaved("gmail_app_password") && <button type="button" disabled={busy !== null} onClick={() => void remove("gmail_app_password")} className="rounded-lg px-3 py-2 text-[10px] font-semibold text-rose-600 hover:bg-rose-50">Remove</button>}</div>
+      {feedback.gmail_app_password && <p className="mt-2 text-[10px] text-slate-500">{feedback.gmail_app_password}</p>}
+    </Card>
+  </div>;
+}
+
+export default function WorkspacePage({ page }: { page: Page }) {
+  if (page === "Profile") return <ProfilePage />;
+  if (page === "Q&A bank") return <QABankPage />;
+  if (page === "Resumes") return <ResumesPage />;
+  if (page === "Search settings") return <SearchSettingsPage />;
+  return <SettingsPage />;
+}
+
+function Field({ label, value, onChange, placeholder, type = "text", min }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string; type?: string; min?: string }) {
+  return <label className={labelClass}>{label}<input className={inputClass} type={type} min={min} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /></label>;
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return <button type="button" aria-label={label} onClick={onClick} className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">{children}</button>;
+}
+
+function Empty({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {
+  return <Card className="flex min-h-[190px] flex-col items-center justify-center text-center"><span className="mb-3 grid h-10 w-10 place-items-center rounded-xl bg-slate-50 text-slate-400">{icon}</span><p className="text-[12px] font-semibold">{title}</p><p className="mt-1 max-w-sm text-[11px] leading-relaxed text-slate-400">{detail}</p></Card>;
+}
+
+function Loading() {
+  return <div className="flex items-center justify-center gap-2 py-10 text-[12px] text-slate-400"><LoaderCircle size={15} className="animate-spin" /> Loading…</div>;
+}
+
+function emptyQA(): QAInput {
+  return { question: "", answer: "", category: "general", tags: [] };
+}
+
+function splitList(value: string) {
+  return value.split(",").map((part) => part.trim()).filter(Boolean);
+}

@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownRight,
   ArrowUpRight,
   Bell,
   BriefcaseBusiness,
+  BookOpen,
   Check,
   ChevronDown,
   CircleHelp,
@@ -28,19 +29,23 @@ import {
 } from "recharts";
 
 import {
+  getSettings,
   getJobs,
   getPendingActions,
   getStatus,
   resolvePendingAction,
   type Job,
 } from "./api";
+import SetupWizard from "./SetupWizard";
+import WorkspacePage from "./WorkspacePages";
 
 const navigation = [
-  { label: "Overview", icon: LayoutDashboard, active: true },
+  { label: "Overview", icon: LayoutDashboard },
   { label: "Job search", icon: Search },
   { label: "Applications", icon: BriefcaseBusiness },
-  { label: "My resume", icon: FileText },
+  { label: "Resumes", icon: FileText },
   { label: "Profile", icon: UserRound },
+  { label: "Q&A bank", icon: BookOpen },
 ];
 
 function initials(name: string) {
@@ -68,7 +73,10 @@ function activityFor(jobs: Job[]) {
 
 function App() {
   const queryClient = useQueryClient();
+  const [page, setPage] = useState("Overview");
+  const [setupComplete, setSetupComplete] = useState(false);
   const statusQuery = useQuery({ queryKey: ["status"], queryFn: getStatus });
+  const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   const jobsQuery = useQuery({ queryKey: ["jobs"], queryFn: getJobs });
   const actionsQuery = useQuery({
     queryKey: ["pending-actions"],
@@ -90,6 +98,15 @@ function App() {
   const jobCount = statusQuery.data?.jobs ?? 0;
   const applicationCount = statusQuery.data?.applications ?? 0;
   const recentJobs = [...jobs].slice(0, 4);
+  const wizardComplete =
+    setupComplete ||
+    settingsQuery.data?.some(
+      (setting) => setting.key === "wizard_complete" && setting.value === true,
+    ) === true;
+
+  if (settingsQuery.isSuccess && !wizardComplete) {
+    return <SetupWizard onComplete={() => setSetupComplete(true)} />;
+  }
 
   return (
     <div className="min-h-screen bg-[#f7f9fc] text-ink">
@@ -104,11 +121,13 @@ function App() {
           Workspace
         </p>
         <nav className="space-y-1">
-          {navigation.map(({ label, icon: Icon, active }) => (
-            <a
+          {navigation.map(({ label, icon: Icon }) => {
+            const active = page === label;
+            return <button
               key={label}
-              href="#"
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium ${
+              type="button"
+              onClick={() => setPage(label)}
+              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium ${
                 active
                   ? "bg-blue-50 text-accent"
                   : "text-slate-500 transition hover:bg-slate-50 hover:text-ink"
@@ -121,17 +140,21 @@ function App() {
                   {applicationCount}
                 </span>
               )}
-            </a>
-          ))}
+            </button>;
+          })}
         </nav>
         <p className="mb-3 mt-9 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
           Preferences
         </p>
         <nav className="space-y-1">
-          <a href="#" className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-slate-500 hover:bg-slate-50">
+          <button type="button" onClick={() => setPage("Search settings")} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium ${page === "Search settings" ? "bg-blue-50 text-accent" : "text-slate-500 hover:bg-slate-50"}`}>
+            <Settings2 size={17} strokeWidth={1.8} />
+            Search settings
+          </button>
+          <button type="button" onClick={() => setPage("Settings")} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium ${page === "Settings" ? "bg-blue-50 text-accent" : "text-slate-500 hover:bg-slate-50"}`}>
             <Settings2 size={17} strokeWidth={1.8} />
             Settings
-          </a>
+          </button>
           <a href="#" className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium text-slate-500 hover:bg-slate-50">
             <CircleHelp size={17} strokeWidth={1.8} />
             Help & support
@@ -149,10 +172,15 @@ function App() {
       </aside>
 
       <main className="lg:pl-[248px]">
+        <nav aria-label="Workspace navigation" className="flex gap-1 overflow-x-auto border-b border-slate-200/80 bg-white px-3 py-2 lg:hidden">
+          {[...navigation.map(({ label }) => label), "Search settings", "Settings"].map((label) => (
+            <button key={label} type="button" onClick={() => setPage(label)} className={`shrink-0 rounded-md px-3 py-2 text-[10px] font-semibold ${page === label ? "bg-blue-50 text-accent" : "text-slate-500 hover:bg-slate-50"}`}>{label}</button>
+          ))}
+        </nav>
         <header className="sticky top-0 z-10 flex h-[68px] items-center justify-between border-b border-slate-200/80 bg-white/90 px-5 backdrop-blur sm:px-8">
           <div className="flex items-center gap-2 text-[13px] text-slate-400">
             Workspace <span className="text-slate-300">/</span>{" "}
-            <span className="font-semibold text-ink">Overview</span>
+            <span className="font-semibold text-ink">{page}</span>
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -175,7 +203,7 @@ function App() {
           </div>
         </header>
 
-        <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9">
+        {page === "Overview" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9">
           <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="mb-2 text-[12px] font-medium text-slate-400">
@@ -188,6 +216,7 @@ function App() {
             </div>
             <button
               type="button"
+              onClick={() => setPage("Search settings")}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-[12px] font-semibold text-white shadow-sm shadow-blue-200 transition hover:bg-blue-700"
             >
               <Plus size={16} />
@@ -315,7 +344,7 @@ function App() {
           <p className="mt-6 text-center text-[10px] text-slate-400">
             Your workspace is local to this device. Take it one application at a time.
           </p>
-        </div>
+        </div> : page === "Job search" || page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><div className="rounded-xl border border-blue-100 bg-blue-50/70 p-6"><h1 className="text-[22px] font-bold">{page}</h1><p className="mt-2 text-[12px] text-slate-500">This workspace is ready for the next ApplyPilot phase.</p></div></div> : <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><WorkspacePage page={page as "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings"} /></div>}
       </main>
     </div>
   );

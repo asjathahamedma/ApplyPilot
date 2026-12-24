@@ -24,6 +24,55 @@ export type PendingAction = {
   created_at: string;
 };
 
+export type Profile = {
+  id?: number;
+  full_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  headline: string;
+  summary: string;
+  linkedin_url: string;
+  portfolio_url: string;
+  years_experience: number | null;
+};
+
+export type QAEntry = {
+  id: number;
+  question: string;
+  answer: string;
+  category: string;
+  tags: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type QAInput = Omit<QAEntry, "id" | "created_at" | "updated_at">;
+export type Resume = {
+  id: number;
+  title: string;
+  original_filename: string;
+  mime_type: string;
+  is_primary: boolean;
+  created_at: string;
+  updated_at: string;
+};
+export type SearchConfig = {
+  id: number;
+  name: string;
+  enabled: boolean;
+  platform: string;
+  keywords: string[];
+  locations: string[];
+  job_titles: string[];
+  filters: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+export type SearchConfigInput = Omit<SearchConfig, "id" | "created_at" | "updated_at">;
+export type SecretStatus = { name: string; configured: boolean };
+export type SecretTestResult = { configured: boolean; valid: boolean; message: string };
+
 const params = new URLSearchParams(window.location.search);
 const apiBase = (
   window.APPLYPILOT_API_BASE ??
@@ -33,16 +82,24 @@ const apiBase = (
 const apiToken = window.APPLYPILOT_API_TOKEN ?? params.get("token");
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const headers = new Headers(options?.headers);
+  if (apiToken) headers.set("X-ApplyPilot-Token", apiToken);
+  if (options?.body && !(options.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
   const response = await fetch(`${apiBase}${path}`, {
     ...options,
-    headers: {
-      ...(apiToken ? { "X-ApplyPilot-Token": apiToken } : {}),
-      ...options?.headers,
-      ...(options?.body ? { "Content-Type": "application/json" } : {}),
-    },
+    headers,
   });
   if (!response.ok) {
-    throw new Error(`API request failed (${response.status})`);
+    let detail = `API request failed (${response.status})`;
+    try {
+      const body = (await response.json()) as { detail?: string };
+      if (body.detail) detail = body.detail;
+    } catch {
+      // Keep the generic status message when the API did not return JSON.
+    }
+    throw new Error(detail);
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }
@@ -55,6 +112,60 @@ export const resolvePendingAction = (id: number) =>
     method: "PATCH",
     body: JSON.stringify({ status: "resolved" }),
   });
+export const getSettings = () => request<{ key: string; value: unknown }[]>("/settings");
+export const saveSetting = (key: string, value: unknown) =>
+  request(`/settings/${encodeURIComponent(key)}`, {
+    method: "PUT",
+    body: JSON.stringify({ value }),
+  });
+export const getProfile = () => request<Profile | null>("/profile");
+export const saveProfile = (profile: Profile) =>
+  request<Profile>("/profile", { method: "PUT", body: JSON.stringify(profile) });
+export const getQABank = () => request<QAEntry[]>("/qa-bank");
+export const createQA = (entry: QAInput) =>
+  request<QAEntry>("/qa-bank", { method: "POST", body: JSON.stringify(entry) });
+export const saveQA = (id: number, entry: QAInput) =>
+  request<QAEntry>(`/qa-bank/${id}`, { method: "PUT", body: JSON.stringify(entry) });
+export const deleteQA = (id: number) =>
+  request<void>(`/qa-bank/${id}`, { method: "DELETE" });
+export const getResumes = () => request<Resume[]>("/resumes");
+export async function downloadResume(id: number, filename: string) {
+  const response = await fetch(`${apiBase}/resumes/${id}/file`, {
+    headers: apiToken ? { "X-ApplyPilot-Token": apiToken } : {},
+  });
+  if (!response.ok) throw new Error(`Could not download resume (${response.status})`);
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(objectUrl);
+}
+export const uploadResume = (file: File) => {
+  const data = new FormData();
+  data.append("file", file);
+  return request<Resume>("/resumes", { method: "POST", body: data });
+};
+export const renameResume = (id: number, title: string) =>
+  request<Resume>(`/resumes/${id}`, { method: "PATCH", body: JSON.stringify({ title }) });
+export const setPrimaryResume = (id: number) =>
+  request<Resume>(`/resumes/${id}/primary`, { method: "POST" });
+export const deleteResume = (id: number) =>
+  request<void>(`/resumes/${id}`, { method: "DELETE" });
+export const getSearchConfigs = () => request<SearchConfig[]>("/search-configs");
+export const createSearchConfig = (config: SearchConfigInput) =>
+  request<SearchConfig>("/search-configs", { method: "POST", body: JSON.stringify(config) });
+export const saveSearchConfig = (id: number, config: SearchConfigInput) =>
+  request<SearchConfig>(`/search-configs/${id}`, { method: "PUT", body: JSON.stringify(config) });
+export const deleteSearchConfig = (id: number) =>
+  request<void>(`/search-configs/${id}`, { method: "DELETE" });
+export const getSecretStatuses = () => request<SecretStatus[]>("/secrets");
+export const saveSecret = (name: string, value: string) =>
+  request<SecretStatus>(`/secrets/${name}`, { method: "PUT", body: JSON.stringify({ value }) });
+export const deleteSecret = (name: string) =>
+  request<void>(`/secrets/${name}`, { method: "DELETE" });
+export const testSecret = (provider: string) =>
+  request<SecretTestResult>(`/secrets/${provider}/test`, { method: "POST" });
 
 declare global {
   interface Window {
