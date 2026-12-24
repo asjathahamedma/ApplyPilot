@@ -1,0 +1,131 @@
+import ctypes
+import os
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+import uvicorn
+
+from backend.app.config import settings
+from backend.app.main import create_app
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+class SingleInstanceLock:
+    def __init__(self) -> None:
+        self._handle = None
+        self._file = None
+
+    def acquire(self) -> bool:
+        if os.name == "nt":
+            self._handle = ctypes.windll.kernel32.CreateMutexW(
+                None, True, "Local\\ApplyPilot"
+            )
+            return self._handle is not None and ctypes.windll.kernel32.GetLastError() != 183
+
+        import fcntl
+
+        lock_path = settings.app_data_dir / "applypilot.lock"
+        self._file = lock_path.open("w")
+        try:
+            fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            self._file.close()
+            self._file = None
+            return False
+
+    def release(self) -> None:
+        if self._handle is not None:
+            ctypes.windll.kernel32.ReleaseMutex(self._handle)
+            ctypes.windll.kernel32.CloseHandle(self._handle)
+            self._handle = None
+        if self._file is not None:
+            import fcntl
+
+            fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            self._file.close()
+            self._file = None
+
+
+def _available_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
+def _frontend_url(api_base: str, api_token: str) -> str:
+    query = urlencode({"apiBase": api_base, "token": api_token})
+    development_url = os.getenv("APPLYPILOT_FRONTEND_URL")
+    if development_url:
+        separator = "&" if "?" in development_url else "?"
+        return f"{development_url}{separator}{query}"
+
+    index_file = REPOSITORY_ROOT / "frontend" / "dist" / "index.html"
+    if not index_file.is_file():
+        raise FileNotFoundError(
+            "Frontend build not found. Run 'npm run build' in frontend/ first."
+        )
+    return f"{index_file.as_uri()}?{query}"
+
+
+def main() -> int:
+    lock = SingleInstanceLock()
+    if not lock.acquire():
+        print("ApplyPilot is already running.")
+        return 0
+
+    server = None
+    server_thread = None
+    try:
+        import webview
+
+        port = _available_port()
+        api_base = f"http://127.0.0.1:{port}"
+        api_token = os.urandom(32).hex()
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_app(api_token=api_token),
+                host="127.0.0.1",
+                port=port,
+                log_level="warning",
+                access_log=False,
+            )
+        )
+        server_thread = threading.Thread(
+            target=server.run, name="applypilot-api", daemon=True
+        )
+        server_thread.start()
+
+        deadline = time.monotonic() + 15
+        while not server.started and server_thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not server.started:
+            raise RuntimeError("The local API server failed to start.")
+
+        webview.create_window(
+            "ApplyPilot",
+            _frontend_url(api_base, api_token),
+            width=1440,
+            height=920,
+            min_size=(960, 640),
+        )
+        webview.start(debug=os.getenv("APPLYPILOT_DEBUG") == "1")
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if server is not None:
+            server.should_exit = True
+        if server_thread is not None:
+            server_thread.join(timeout=5)
+        lock.release()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

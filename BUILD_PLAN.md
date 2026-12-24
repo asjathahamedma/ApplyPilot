@@ -1,0 +1,45 @@
+# ApplyPilot Build Plan
+
+| Phase | Status | Deliverables |
+|---|---|---|
+| 1. Skeleton | complete | Repository structure, SQLAlchemy/Alembic DB, FastAPI shell, desktop launcher, Vite/React dashboard |
+| 2. Profile and wizard | pending | Profile/Q&A/resume/settings models, wizard API and UI, keyring secrets |
+| 3. AI and resume parsing | pending | Provider abstraction, strict JSON, PDF parsing, tailoring-ready resume JSON |
+| 4. Browser and accounts | pending | Persistent Chrome profile, account connection/status, login detection |
+| 5. Pending actions | pending | Pause/resolve action API, WebSocket events, attention UI and notifications |
+| 6. Search and scoring | pending | Platform search orchestration, dedupe, scoring, queue |
+| 7. Generic forms | pending | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
+| 8. Platform handlers | pending | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
+| 9. Resume tailoring | pending | Tailoring, no-fabrication validation, cover letters |
+| 10. Dashboard | pending | All dashboard pages, themes, charts, logs and exports |
+| 11. Packaging | pending | PyInstaller, Inno Setup, CI and GitHub Releases |
+| 12. Tests and docs | pending | Backend/frontend/browser tests and documentation |
+
+## Commit checkpoints
+- [x] Commit Phase 1
+- [ ] Commit Phase 2
+- [ ] Commit Phase 3
+- [ ] Commit Phase 4
+- [ ] Commit Phase 5
+- [ ] Commit Phase 6
+- [ ] Commit Phase 7
+- [ ] Commit Phase 8
+- [ ] Commit Phase 9
+- [ ] Commit Phase 10
+- [ ] Commit Phase 11
+- [ ] Commit Phase 12
+
+## Phase 1 delivery
+
+- Added a Python project manifest, SQLAlchemy 2 models for the profile, resume,
+  Q&A bank, search configuration, jobs, applications and answers, tailored
+  resumes, pending actions, run logs, and settings, plus an initial Alembic
+  migration.
+- Added the local FastAPI health/status, jobs, pending-actions, profile, and
+  settings endpoints. The desktop launcher starts a loopback-only API with a
+  per-launch token, a single-instance lock, and the desktop webview.
+- Added a Vite/React/TypeScript overview dashboard with Tailwind, TanStack
+  Query, and Recharts, a Windows development script, and a resume-template
+  placeholder. Runtime data defaults to `%APPDATA%/ApplyPilot` on Windows.
+- Phase 1 is a runnable foundation only; platform automation and the later
+  workflow phases are not included.

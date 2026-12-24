@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "applypilot"
+version = "0.1.0"
+description = "A local desktop application to organize job applications."
+requires-python = ">=3.11"
+dependencies = [
+    "alembic>=1.13,<2",
+    "fastapi>=0.115,<1",
+    "pydantic-settings>=2.6,<3",
+    "pywebview>=5.3,<6",
+    "sqlalchemy>=2.0,<3",
+    "uvicorn[standard]>=0.32,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.27,<1",
+    "pytest>=8.3,<9",
+]
+
+[tool.setuptools.packages.find]
+include = ["backend*", "desktop*"]
+
+[tool.setuptools.package-data]
+"backend.templates" = ["*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
