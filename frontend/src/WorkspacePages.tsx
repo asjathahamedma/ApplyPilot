@@ -17,16 +17,20 @@ import {
 
 import AccountConnections from "./AccountConnections";
 import {
+  decideTailoredResume,
   createQA,
   createSearchConfig,
   downloadResume,
+  downloadTailoredResume,
   deleteQA,
   deleteResume,
   deleteSearchConfig,
   deleteSecret,
   getProfile,
+  getJobs,
   getQABank,
   getResumes,
+  getTailoredResumes,
   getSettings,
   getSearchConfigs,
   getSecretStatuses,
@@ -38,16 +42,19 @@ import {
   saveSetting,
   setPrimaryResume,
   testSecret,
+  tailorJob,
   uploadResume,
   type Profile,
   type QAEntry,
   type QAInput,
+  type Job,
   type Resume,
+  type TailoredResume,
   type SearchConfig,
   type SearchConfigInput,
 } from "./api";
 
-type Page = "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings" | "Accounts";
+type Page = "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings" | "Accounts" | "Tailoring";
 const inputClass =
   "mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[13px] outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50";
 const labelClass = "block text-[12px] font-semibold text-slate-600";
@@ -230,6 +237,8 @@ function SettingsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [timeoutDraft, setTimeoutDraft] = useState("300");
   const timeoutSetting = settingsQuery.data?.find((setting) => setting.key === "pending_action_timeout_seconds");
+  const tailorMode = settingsQuery.data?.find((setting) => setting.key === "tailor_mode")?.value;
+  const coverLetterSetting = settingsQuery.data?.find((setting) => setting.key === "generate_cover_letter")?.value;
   useEffect(() => {
     const value = timeoutSetting?.value;
     if (typeof value === "number") setTimeoutDraft(String(value));
@@ -301,6 +310,47 @@ function SettingsPage() {
     </div>
     {feedback.pending_action_timeout_seconds && <p className="mt-2 text-[10px] text-slate-500">{feedback.pending_action_timeout_seconds}</p>}
   </Card>
+  <Card className="mb-4">
+    <div className="mb-2 flex items-center gap-2"><FileText size={16} className="text-accent" /><h2 className="text-[13px] font-bold">Per-job resume tailoring</h2></div>
+    <p className="mb-4 text-[11px] leading-relaxed text-slate-500">Tailoring only reorders or rephrases facts from your parsed base resume. Every generated document is checked for unsupported claims.</p>
+    <label className="block max-w-md text-[11px] font-semibold text-slate-600">Tailoring mode
+      <select
+        aria-label="Resume tailoring mode"
+        className={inputClass}
+        value={typeof tailorMode === "string" ? tailorMode : "never"}
+        onChange={async (event) => {
+          try {
+            await saveSetting("tailor_mode", event.target.value);
+            await client.invalidateQueries({ queryKey: ["settings"] });
+            setFeedback((current) => ({ ...current, tailor_mode: "Tailoring mode saved." }));
+          } catch (reason) {
+            setFeedback((current) => ({ ...current, tailor_mode: reason instanceof Error ? reason.message : "Could not save tailoring mode." }));
+          }
+        }}
+      >
+        <option value="auto">Auto-tailor and use validated resumes</option>
+        <option value="tailor-and-ask">Tailor and ask for approval</option>
+        <option value="never">Never tailor; use the base resume</option>
+      </select>
+    </label>
+    <label className="mt-4 flex items-start gap-2 text-[11px] leading-relaxed text-slate-600">
+      <input
+        type="checkbox"
+        checked={coverLetterSetting === true}
+        onChange={async (event) => {
+          try {
+            await saveSetting("generate_cover_letter", event.target.checked);
+            await client.invalidateQueries({ queryKey: ["settings"] });
+            setFeedback((current) => ({ ...current, generate_cover_letter: "Cover-letter preference saved." }));
+          } catch (reason) {
+            setFeedback((current) => ({ ...current, generate_cover_letter: reason instanceof Error ? reason.message : "Could not save cover-letter preference." }));
+          }
+        }}
+      />
+      Generate an optional validated cover letter during automatic tailoring
+    </label>
+    {(feedback.tailor_mode || feedback.generate_cover_letter) && <p className="mt-2 text-[10px] text-slate-500">{feedback.tailor_mode || feedback.generate_cover_letter}</p>}
+  </Card>
     <Card className="mb-4">
       <div className="mb-4 flex items-center gap-2"><KeyRound size={16} className="text-accent" /><h2 className="text-[13px] font-bold">AI provider keys</h2></div>
       <div className="space-y-4">{apiProviders.map(({ key, title, note }) => <div key={key} className="rounded-lg border border-slate-100 p-4">
@@ -319,12 +369,104 @@ function SettingsPage() {
 }
 
 export default function WorkspacePage({ page }: { page: Page }) {
+  if (page === "Tailoring") return <TailoringPage />;
   if (page === "Accounts") return <AccountsPage />;
   if (page === "Profile") return <ProfilePage />;
   if (page === "Q&A bank") return <QABankPage />;
   if (page === "Resumes") return <ResumesPage />;
   if (page === "Search settings") return <SearchSettingsPage />;
   return <SettingsPage />;
+}
+
+function TailoringPage() {
+  const client = useQueryClient();
+  const jobsQuery = useQuery({ queryKey: ["jobs"], queryFn: getJobs });
+  const resumesQuery = useQuery({ queryKey: ["resumes"], queryFn: getResumes });
+  const recordsQuery = useQuery({ queryKey: ["tailored-resumes"], queryFn: getTailoredResumes });
+  const [jobId, setJobId] = useState("");
+  const [resumeId, setResumeId] = useState("");
+  const [includeLetter, setIncludeLetter] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const generate = useMutation({
+    mutationFn: () => tailorJob(Number(jobId), {
+      ...(resumeId ? { resume_id: Number(resumeId) } : {}),
+      generate_cover_letter: includeLetter,
+    }),
+    onSuccess: async () => {
+      setFeedback("Tailored resume generated. Review its changes before use.");
+      await client.invalidateQueries({ queryKey: ["tailored-resumes"] });
+    },
+    onError: (reason) => setFeedback(reason instanceof Error ? reason.message : "Could not tailor this resume."),
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, decision }: { id: number; decision: "approve" | "reject" }) => decideTailoredResume(id, decision),
+    onSuccess: async () => {
+      setFeedback("Review decision saved.");
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["tailored-resumes"] }),
+        client.invalidateQueries({ queryKey: ["pending-actions"] }),
+        client.invalidateQueries({ queryKey: ["status"] }),
+      ]);
+    },
+    onError: (reason) => setFeedback(reason instanceof Error ? reason.message : "Could not save the review decision."),
+  });
+  const jobs = jobsQuery.data ?? [];
+  const resumes = resumesQuery.data ?? [];
+  const records = recordsQuery.data ?? [];
+  const selectedJob = jobs.find((job) => String(job.id) === jobId);
+  return <div className="mx-auto max-w-[1000px]">
+    <PageHeader eyebrow="Application documents" title="Resume tailoring" subtitle="Generate a job-specific resume and compare every changed section before approval." />
+    <Card className="mb-5">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className={labelClass}>Job
+          <select className={inputClass} value={jobId} onChange={(event) => setJobId(event.target.value)}>
+            <option value="">Choose a job</option>
+            {jobs.map((job) => <option key={job.id} value={job.id}>{job.title} · {job.company}</option>)}
+          </select>
+        </label>
+        <label className={labelClass}>Base resume
+          <select className={inputClass} value={resumeId} onChange={(event) => setResumeId(event.target.value)}>
+            <option value="">Use primary resume</option>
+            {resumes.map((resume) => <option key={resume.id} value={resume.id}>{resume.title}{resume.is_primary ? " · primary" : ""}</option>)}
+          </select>
+        </label>
+      </div>
+      <label className="mt-4 flex items-center gap-2 text-[11px] text-slate-600">
+        <input type="checkbox" checked={includeLetter} onChange={(event) => setIncludeLetter(event.target.checked)} />
+        Also generate a cover letter using verified resume facts
+      </label>
+      <button type="button" disabled={!selectedJob || resumes.length === 0 || generate.isPending} onClick={() => generate.mutate()} className="mt-4 rounded-lg bg-accent px-4 py-2.5 text-[11px] font-semibold text-white disabled:opacity-50">
+        {generate.isPending ? "Generating…" : "Generate tailored resume"}
+      </button>
+      {feedback && <p role="status" className="mt-3 text-[11px] text-slate-500">{feedback}</p>}
+    </Card>
+    {recordsQuery.isLoading ? <Loading /> : records.length === 0 ? <Empty icon={<FileText size={18} />} title="No tailored resumes yet" detail="Choose a job and generate a document to review it here." /> : <div className="space-y-4">
+      {records.map((record) => <TailoredResumeCard key={record.id} record={record} job={jobs.find((job) => job.id === record.job_id)} busy={decide.isPending} onDecision={(decision) => decide.mutate({ id: record.id, decision })} onDownload={() => void downloadTailoredResume(record.id).catch((reason) => setFeedback(reason instanceof Error ? reason.message : "Could not download this PDF."))} />)}
+    </div>}
+  </div>;
+}
+
+function TailoredResumeCard({ record, job, busy, onDecision, onDownload }: { record: TailoredResume; job?: Job; busy: boolean; onDecision: (decision: "approve" | "reject") => void; onDownload: () => void }) {
+  return <Card>
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h2 className="text-[13px] font-bold">{job?.title ?? `Job ${record.job_id ?? "removed"}`}{job?.company ? ` · ${job.company}` : ""}</h2><p className="mt-1 text-[10px] text-slate-400">Created {new Date(record.created_at).toLocaleString()} · {record.status.replaceAll("_", " ")}</p></div>
+      <button type="button" onClick={onDownload} className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Download PDF</button>
+    </div>
+    {record.diff_data.length > 0 ? <div className="mt-4 space-y-3">
+      <h3 className="text-[11px] font-bold text-slate-700">Changes from your base resume</h3>
+      {record.diff_data.map((change) => <div key={change.field} className="grid gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3 sm:grid-cols-2">
+        <p className="text-[10px] font-semibold capitalize text-slate-500 sm:col-span-2">{change.field.replaceAll("_", " ")}</p>
+        <div><p className="mb-1 text-[9px] font-bold uppercase text-slate-400">Before</p><pre className="whitespace-pre-wrap break-words text-[10px] leading-relaxed text-slate-600">{JSON.stringify(change.before, null, 2)}</pre></div>
+        <div><p className="mb-1 text-[9px] font-bold uppercase text-accent">After</p><pre className="whitespace-pre-wrap break-words text-[10px] leading-relaxed text-slate-700">{JSON.stringify(change.after, null, 2)}</pre></div>
+      </div>)}
+    </div> : <p className="mt-3 text-[10px] text-slate-500">The base resume was retained; no validated content changes are available.</p>}
+    {record.cover_letter && <details className="mt-4 rounded-lg border border-slate-100 p-3"><summary className="cursor-pointer text-[10px] font-semibold">Validated cover letter</summary><p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-600">{record.cover_letter}</p></details>}
+    {record.validation_issues.length > 0 && <ul className="mt-3 list-inside list-disc rounded-lg bg-amber-50 p-3 text-[10px] text-amber-800">{record.validation_issues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul>}
+    {record.status === "pending_review" && <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">
+      <button type="button" disabled={busy} onClick={() => onDecision("reject")} className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-600 disabled:opacity-50">Reject</button>
+      <button type="button" disabled={busy} onClick={() => onDecision("approve")} className="rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-50">Approve resume</button>
+    </div>}
+  </Card>;
 }
 
 function AccountsPage() {

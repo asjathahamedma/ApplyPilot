@@ -49,6 +49,8 @@ from backend.app.models import (
     SearchConfig,
     SearchRun,
     Setting,
+    RunLog,
+    TailoredResume,
 )
 from backend.app.services.pending_actions import (
     create_pending_action,
@@ -62,6 +64,7 @@ from backend.app.services.resume import extract_resume_text, validate_no_fabrica
 from backend.app.services.resume_ai import ResumeAIConverter
 from backend.app.services.pdf_renderer import render_resume_pdf
 from backend.app.services.cover_letter import create_cover_letter_placeholder
+from backend.app.services.tailoring import generate_cover_letter, tailor_resume
 from backend.app.services.login_check import (
     ACCOUNT_PLATFORMS,
     create_login_required_action,
@@ -103,6 +106,10 @@ from backend.app.schemas.resume import (
     ResumeReviewRequest,
     ResumeReviewResponse,
     StructuredResume,
+    TailorRequest,
+    TailoredResumeDecision,
+    TailoredResumeRead,
+    TailoringModeUpdate,
 )
 
 _SECRET_NAMES = {"openai", "anthropic", "google", "groq", "gemini", "gmail_app_password"}
@@ -137,6 +144,7 @@ def create_app(
     searchers: dict[str, Any] | None = None,
     search_scorer: JobScorer | None = None,
     application_handlers: dict[str, Any] | None = None,
+    tailoring_provider_factory: Any | None = None,
 ) -> FastAPI:
     app_engine = db_engine or default_engine
     data_dir = (storage_dir or settings.app_data_dir).resolve()
@@ -190,6 +198,7 @@ def create_app(
     app.state.application_handlers = application_handlers or HANDLERS
     app.state.search_scorer = search_scorer
     app.state.pending_action_sockets = set()
+    app.state.tailoring_provider_factory = tailoring_provider_factory
 
     def session_override():
         yield from _session_for_engine(app_engine)
@@ -381,6 +390,132 @@ def create_app(
         except Exception:
             return None
 
+    def _tailoring_provider() -> Any:
+        factory = app.state.tailoring_provider_factory
+        return factory() if factory else _form_ai_provider()
+
+    def _log_tailoring(
+        db: Session, level: str, message: str, job_id: int, issues: list[str] | None = None
+    ) -> None:
+        db.add(
+            RunLog(
+                level=level,
+                category="tailoring",
+                message=message,
+                details={"job_id": job_id, "issues": issues or []},
+            )
+        )
+
+    def _tailor_for_job(
+        db: Session,
+        job: Job,
+        *,
+        base_resume: Resume | None = None,
+        application: Application | None = None,
+        make_cover_letter: bool = False,
+        status_value: str = "pending_review",
+        allow_unparsed_fallback: bool = False,
+    ) -> TailoredResume:
+        if base_resume is None:
+            base_resume = db.scalar(
+                select(Resume).where(Resume.is_primary.is_(True)).order_by(Resume.id.desc()).limit(1)
+            )
+        if base_resume is None:
+            raise HTTPException(status_code=409, detail="Upload a base resume before tailoring")
+        if not base_resume.parsed_data and allow_unparsed_fallback:
+            original_path = Path(base_resume.file_path).resolve()
+            resume_root = (data_dir / "resumes").resolve()
+            if original_path.parent != resume_root or not original_path.is_file():
+                raise HTTPException(status_code=409, detail="Parse the base resume before tailoring")
+            issue = "Base resume is not parsed; used the original resume file"
+            record = TailoredResume(
+                application_id=application.id if application else None,
+                job_id=job.id,
+                resume_id=base_resume.id,
+                content_data={},
+                output_path=str(original_path),
+                cover_letter="",
+                diff_data=[],
+                status="fallback",
+                validation_issues=[issue],
+            )
+            db.add(record)
+            db.flush()
+            _log_tailoring(db, "warning", "Base resume was not parsed; retained original file", job.id, [issue])
+            return record
+        try:
+            base = StructuredResume.model_validate(base_resume.parsed_data)
+        except Exception as exc:
+            raise HTTPException(status_code=409, detail="Parse the base resume before tailoring") from exc
+
+        job_context = {
+            "title": job.title,
+            "company": job.company,
+            "description": job.description,
+        }
+        provider = _tailoring_provider()
+        tailored_result = tailor_resume(provider, base, job_context)
+        issues = list(tailored_result.issues)
+        cover_letter = ""
+        if make_cover_letter:
+            cover_letter, cover_issues = generate_cover_letter(
+                provider, base, job_context
+            )
+            issues.extend(cover_issues)
+
+        use_tailored = tailored_result.validated
+        final_data = tailored_result.resume if use_tailored else base
+        output_path = ""
+        try:
+            output_dir = data_dir / "tailored-resumes"
+            output_dir.mkdir(parents=True, exist_ok=True)
+            generated_path = output_dir / f"{uuid.uuid4().hex}.pdf"
+            render_resume_pdf(final_data, generated_path)
+            output_path = str(generated_path)
+        except Exception as exc:
+            issues.append(f"PDF rendering failed: {str(exc)[:300]}")
+            use_tailored = False
+            final_data = base
+            original_path = Path(base_resume.file_path).resolve()
+            resume_root = (data_dir / "resumes").resolve()
+            if original_path.parent == resume_root and original_path.is_file():
+                output_path = str(original_path)
+            _log_tailoring(db, "warning", "Tailored PDF rendering failed; used base resume", job.id, issues)
+
+        if not tailored_result.validated:
+            _log_tailoring(db, "warning", "Tailoring validation failed; used base resume", job.id, issues)
+        if make_cover_letter and not cover_letter:
+            _log_tailoring(db, "warning", "Cover-letter validation failed", job.id, issues)
+
+        original_data = base.model_dump()
+        final_dict = final_data.model_dump()
+        diff_data = [
+            {"field": key, "before": original_data[key], "after": final_dict[key]}
+            for key in original_data
+            if original_data[key] != final_dict[key]
+        ]
+        record = TailoredResume(
+            application_id=application.id if application else None,
+            job_id=job.id,
+            resume_id=base_resume.id,
+            content_data=final_dict,
+            output_path=output_path,
+            cover_letter=cover_letter,
+            diff_data=diff_data,
+            status=status_value if use_tailored else "fallback",
+            validation_issues=issues,
+        )
+        db.add(record)
+        db.flush()
+        _log_tailoring(
+            db,
+            "info" if use_tailored else "warning",
+            "Tailored resume generated" if use_tailored else "Base resume retained after validation",
+            job.id,
+            issues,
+        )
+        return record
+
     def _run_form_callback(
         request: Request,
         application_id: int,
@@ -423,7 +558,81 @@ def create_app(
             raise HTTPException(status_code=409, detail="This application form is already submitted")
         if application.form_state.get("status") in {"running", "paused"}:
             raise HTTPException(status_code=409, detail="Resume the paused application form instead")
+        if application.form_state.get("status") == "tailoring_review":
+            return {
+                "application_id": application_id,
+                "status": "tailoring_review",
+                "tailored_resume_id": application.form_state.get("tailored_resume_id"),
+                "pending_action_id": application.form_state.get("pending_action_id"),
+            }
         job = db.get(Job, application.job_id) if application.job_id else None
+        mode_setting = db.scalar(select(Setting).where(Setting.key == "tailor_mode"))
+        tailor_mode = mode_setting.value if mode_setting and mode_setting.value in {
+            "auto", "tailor-and-ask", "never"
+        } else "never"
+        if job is not None and tailor_mode != "never":
+            current_record_id = (application.form_state or {}).get("tailored_resume_id")
+            current_record = (
+                db.get(TailoredResume, current_record_id)
+                if current_record_id is not None
+                else None
+            )
+            if current_record is None:
+                cover_setting = db.scalar(
+                    select(Setting).where(Setting.key == "generate_cover_letter")
+                )
+                current_record = _tailor_for_job(
+                    db,
+                    job,
+                    application=application,
+                    make_cover_letter=bool(cover_setting.value) if cover_setting else False,
+                    status_value="pending_review" if tailor_mode == "tailor-and-ask" else "approved",
+                    allow_unparsed_fallback=True,
+                )
+            if current_record.status == "rejected":
+                raise HTTPException(status_code=409, detail="The tailored resume was rejected")
+            if tailor_mode == "tailor-and-ask" and current_record.status == "pending_review":
+                action = create_pending_action(
+                    db,
+                    action_type="tailored_resume_review",
+                    title="Review tailored resume",
+                    message=f"Review the tailored resume for {job.title} at {job.company} before continuing.",
+                    details={
+                        "tailored_resume_id": current_record.id,
+                        "diff_data": current_record.diff_data,
+                        "validation_issues": current_record.validation_issues,
+                        "cover_letter": current_record.cover_letter,
+                    },
+                    application_id=application.id,
+                )
+                application.status = "needs_attention"
+                application.form_state = {
+                    **(application.form_state or {}),
+                    "status": "tailoring_review",
+                    "pending_action_id": action.id,
+                    "tailored_resume_id": current_record.id,
+                    "tailored_resume_path": current_record.output_path,
+                }
+                db.commit()
+                db.refresh(action)
+                await broadcast_pending_action("pending_action.created", action)
+                return {
+                    "application_id": application_id,
+                    "status": "tailoring_review",
+                    "tailored_resume_id": current_record.id,
+                    "pending_action_id": action.id,
+                }
+            if current_record.output_path and Path(current_record.output_path).is_file():
+                application.form_state = {
+                    **(application.form_state or {}),
+                    "tailored_resume_id": current_record.id,
+                    "tailored_resume_path": current_record.output_path,
+                }
+        elif tailor_mode == "never":
+            state = dict(application.form_state or {})
+            state.pop("tailored_resume_id", None)
+            state.pop("tailored_resume_path", None)
+            application.form_state = state
         url = application.tracking_url or (job.job_url if job else "")
         parsed = urlsplit(url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -1397,6 +1606,127 @@ def create_app(
             company=payload.company,
             job_description=payload.job_description,
         )
+
+    @app.post(
+        "/jobs/{job_id}/tailor",
+        response_model=TailoredResumeRead,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def tailor_job_resume(
+        job_id: int,
+        payload: TailorRequest,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> TailoredResume:
+        job = db.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        application = db.get(Application, payload.application_id) if payload.application_id else None
+        if payload.application_id and (
+            application is None or application.job_id != job.id
+        ):
+            raise HTTPException(status_code=404, detail="Application not found for this job")
+        resume = db.get(Resume, payload.resume_id) if payload.resume_id else None
+        if payload.resume_id and resume is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        record = _tailor_for_job(
+            db,
+            job,
+            base_resume=resume,
+            application=application,
+            make_cover_letter=payload.generate_cover_letter,
+        )
+        db.commit()
+        db.refresh(record)
+        return record
+
+    @app.get(
+        "/tailored-resumes",
+        response_model=list[TailoredResumeRead],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_tailored_resumes(db: Annotated[Session, Depends(get_db)]) -> list[TailoredResume]:
+        return list(db.scalars(select(TailoredResume).order_by(TailoredResume.created_at.desc())))
+
+    @app.get(
+        "/tailored-resumes/{tailored_resume_id}",
+        response_model=TailoredResumeRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def get_tailored_resume(
+        tailored_resume_id: int,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> TailoredResume:
+        record = db.get(TailoredResume, tailored_resume_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Tailored resume not found")
+        return record
+
+    @app.get(
+        "/tailored-resumes/{tailored_resume_id}/pdf",
+        dependencies=[Depends(_check_api_token)],
+    )
+    def download_tailored_resume(
+        tailored_resume_id: int,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> FileResponse:
+        record = db.get(TailoredResume, tailored_resume_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Tailored resume not found")
+        path = Path(record.output_path).resolve()
+        allowed_roots = {
+            (data_dir / "resumes").resolve(),
+            (data_dir / "tailored-resumes").resolve(),
+        }
+        if path.parent not in allowed_roots or not path.is_file():
+            raise HTTPException(status_code=404, detail="Tailored resume PDF not found")
+        return FileResponse(path, media_type="application/pdf", filename=f"resume-{record.id}.pdf")
+
+    @app.post(
+        "/tailored-resumes/{tailored_resume_id}/decision",
+        response_model=TailoredResumeRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    async def decide_tailored_resume(
+        tailored_resume_id: int,
+        payload: TailoredResumeDecision,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> TailoredResume:
+        record = db.get(TailoredResume, tailored_resume_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Tailored resume not found")
+        if record.status != "pending_review":
+            raise HTTPException(status_code=409, detail="This tailored resume is not awaiting review")
+        approved = payload.decision == "approve"
+        action_to_broadcast = None
+        record.status = "approved" if approved else "rejected"
+        if record.application_id is not None:
+            application = db.get(Application, record.application_id)
+            if application is not None:
+                state = dict(application.form_state or {})
+                if approved:
+                    state.update(
+                        status="ready",
+                        tailored_resume_id=record.id,
+                        tailored_resume_path=record.output_path,
+                    )
+                    application.status = "saved"
+                else:
+                    state.update(status="stopped")
+                    application.status = "stopped"
+                action_id = state.get("pending_action_id")
+                application.form_state = state
+                action = db.get(PendingAction, action_id) if action_id else None
+                if action is not None and action.status == "pending":
+                    resolve_pending_action(
+                        db, action, decision="answer" if approved else "stop"
+                    )
+                    action_to_broadcast = action
+        db.commit()
+        db.refresh(record)
+        if action_to_broadcast is not None:
+            await broadcast_pending_action("pending_action.updated", action_to_broadcast)
+        return record
 
     @app.get(
         "/search-configs",

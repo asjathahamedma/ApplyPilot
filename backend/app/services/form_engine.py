@@ -397,6 +397,12 @@ def run_form_step(
     resume = db.scalar(
         select(Resume).where(Resume.is_primary.is_(True)).order_by(Resume.id.desc()).limit(1)
     )
+    resume_path = resume.file_path if resume is not None else ""
+    resume_name = resume.original_filename if resume is not None else ""
+    tailored_path = Path(str(state.get("tailored_resume_path") or ""))
+    if tailored_path.is_file():
+        resume_path = str(tailored_path)
+        resume_name = tailored_path.name
     for _ in range(20):
         fields = extract_form_fields(page)
         state["last_url"] = str(page.url)
@@ -441,11 +447,11 @@ def run_form_step(
                 if (
                     field["type"] == "file"
                     and _is_resume_field(field, label)
-                    and resume is not None
-                    and Path(resume.file_path).is_file()
+                    and resume_path
+                    and Path(resume_path).is_file()
                 ):
-                    page.locator(_FIELD_SELECTORS).nth(field["index"]).set_input_files(resume.file_path)
-                    _persist_answer(db, application, "Resume upload", resume.original_filename, "resume")
+                    page.locator(_FIELD_SELECTORS).nth(field["index"]).set_input_files(resume_path)
+                    _persist_answer(db, application, "Resume upload", resume_name, "resume")
                     continue
                 if field["type"] == "file":
                     return _pause(
@@ -477,11 +483,11 @@ def run_form_step(
                     continue
                 if (
                     _is_resume_field(field, label)
-                    and resume is not None
-                    and Path(resume.file_path).is_file()
+                    and resume_path
+                    and Path(resume_path).is_file()
                 ):
-                    page.locator(_FIELD_SELECTORS).nth(field["index"]).set_input_files(resume.file_path)
-                    _persist_answer(db, application, label, resume.original_filename, "resume")
+                    page.locator(_FIELD_SELECTORS).nth(field["index"]).set_input_files(resume_path)
+                    _persist_answer(db, application, label, resume_name, "resume")
                     continue
                 return _pause(
                     db, application, page, screenshot_data,

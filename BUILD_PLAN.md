@@ -10,7 +10,7 @@
 | 6. Search and scoring | complete | Platform search orchestration, dedupe, scoring, queue and dashboard APIs |
 | 7. Generic forms | complete | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
 | 8. Platform handlers | complete | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
-| 9. Resume tailoring | pending | Tailoring, no-fabrication validation, cover letters |
+| 9. Resume tailoring | complete | Per-job resume tailoring, no-fabrication validation, optional cover letters, approval review |
 | 10. Dashboard | pending | All dashboard pages, themes, charts, logs and exports |
 | 11. Packaging | pending | PyInstaller, Inno Setup, CI and GitHub Releases |
 | 12. Tests and docs | pending | Backend/frontend/browser tests and documentation |
@@ -24,7 +24,7 @@
 - [x] Commit Phase 6
 - [x] Commit Phase 7
 - [x] Commit Phase 8
-- [ ] Commit Phase 9
+- [x] Commit Phase 9
 - [ ] Commit Phase 10
 - [ ] Commit Phase 11
 - [ ] Commit Phase 12
@@ -153,4 +153,24 @@
   attachment and requires an explicit SEND approval. The Gmail app password
   remains in the OS credential store.
 - Added focused handler, verification-pause, TopJobs approval/auto-pilot, and
-  ATS routing tests. Resume tailoring remains Phase 9.
+  ATS routing tests.
+
+## Phase 9 delivery
+
+- Added per-job AI resume tailoring using the existing fixed Jinja2 resume
+  template and Playwright PDF renderer. Validation checks candidate identity
+  and factual fields—including employers, titles, degrees, certifications,
+  dates, tools, and skills—against the parsed base resume; unsupported output
+  receives one regeneration attempt before the base resume is retained and a
+  tailoring warning is logged.
+- Persisted each tailored resume's structured JSON, PDF path, before/after
+  section diff, optional validated cover letter, validation issues, and review
+  state. Added authenticated generation, listing, PDF download, and approve or
+  reject endpoints, plus a tailoring workspace with side-by-side changes.
+- Added the `auto`, `tailor-and-ask`, and `never` modes. Application flows use
+  the approved tailored PDF when appropriate, stop for human approval in
+  `tailor-and-ask`, and otherwise preserve the base resume. Optional cover
+  letters use the same no-fabrication validator.
+- Added the `0006_resume_tailoring` migration and focused coverage for
+  fabrication checks, retry and fallback behavior, PDF/JSON persistence,
+  application approval, and cover-letter validation.

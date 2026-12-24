@@ -17,7 +17,10 @@
   <body>
     <header>
       <h1>{{ full_name }}</h1>
-      <p class="contact">{{ email }} · {{ phone }} · {{ location }}</p>
+      <p class="contact">{{ email }}{% if phone %} · {{ phone }}{% endif %}{% if location %} · {{ location }}{% endif %}</p>
+      {% if resume.contact.linkedin_url or resume.contact.portfolio_url %}
+      <p class="contact">{% if resume.contact.linkedin_url %}{{ resume.contact.linkedin_url }}{% endif %}{% if resume.contact.linkedin_url and resume.contact.portfolio_url %} · {% endif %}{% if resume.contact.portfolio_url %}{{ resume.contact.portfolio_url }}{% endif %}</p>
+      {% endif %}
       <p>{{ headline }}</p>
     </header>
     <main>
@@ -31,9 +34,24 @@
       {% if resume.education %}
       <section><h2>Education</h2>{% for item in resume.education %}
         <div class="item"><strong>{{ item.degree }}{% if item.institution %} — {{ item.institution }}{% endif %}</strong>
-        <span class="muted">{{ item.location }} {{ item.start_date }}{% if item.end_date %} – {{ item.end_date }}{% endif %}</span></div>
+        <span class="muted">{{ item.location }} {{ item.start_date }}{% if item.end_date %} – {{ item.end_date }}{% endif %}</span>
+        {% if item.details %}<ul>{% for detail in item.details %}<li>{{ detail }}</li>{% endfor %}</ul>{% endif %}</div>
+      {% endfor %}</section>{% endif %}
+      {% if resume.projects %}
+      <section><h2>Projects</h2>{% for item in resume.projects %}
+        <div class="item"><strong>{{ item.name }}</strong>
+        {% if item.description %}<p>{{ item.description }}</p>{% endif %}
+        {% if item.technologies %}<p class="muted">{{ item.technologies | join(" · ") }}</p>{% endif %}
+        {% if item.url %}<p class="muted">{{ item.url }}</p>{% endif %}</div>
       {% endfor %}</section>{% endif %}
       {% if resume.skills %}<section><h2>Skills</h2><p>{{ resume.skills | join(" · ") }}</p></section>{% endif %}
+      {% if resume.certifications %}
+      <section><h2>Certifications</h2>{% for item in resume.certifications %}
+        <div class="item"><strong>{{ item.name }}{% if item.issuer %} — {{ item.issuer }}{% endif %}</strong>
+        {% if item.date %}<span class="muted">{{ item.date }}</span>{% endif %}
+        {% if item.url %}<p class="muted">{{ item.url }}</p>{% endif %}</div>
+      {% endfor %}</section>{% endif %}
+      {% if resume.languages %}<section><h2>Languages</h2><p>{% for item in resume.languages %}{{ item.language }}{% if item.proficiency %} ({{ item.proficiency }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p></section>{% endif %}
     </main>
   </body>
 </html>

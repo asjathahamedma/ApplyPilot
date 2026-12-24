@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
@@ -89,3 +91,33 @@ class CoverLetterRequest(StrictModel):
 class CoverLetterDraft(StrictModel):
     status: Literal["placeholder"] = "placeholder"
     message: str = "Cover-letter generation will be implemented in a later tailoring phase."
+
+
+class TailorRequest(BaseModel):
+    resume_id: int | None = Field(default=None, ge=1)
+    application_id: int | None = Field(default=None, ge=1)
+    generate_cover_letter: bool = False
+
+
+class TailoredResumeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    application_id: int | None
+    job_id: int | None
+    resume_id: int | None
+    content_data: dict
+    output_path: str
+    cover_letter: str
+    diff_data: list[dict]
+    status: str
+    validation_issues: list[str]
+    created_at: datetime
+
+
+class TailoringModeUpdate(BaseModel):
+    mode: Literal["auto", "tailor-and-ask", "never"]
+
+
+class TailoredResumeDecision(BaseModel):
+    decision: Literal["approve", "reject"]

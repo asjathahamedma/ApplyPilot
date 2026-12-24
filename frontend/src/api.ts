@@ -68,6 +68,19 @@ export type Resume = {
   created_at: string;
   updated_at: string;
 };
+export type TailoredResume = {
+  id: number;
+  application_id: number | null;
+  job_id: number | null;
+  resume_id: number | null;
+  content_data: Record<string, unknown>;
+  output_path: string;
+  cover_letter: string;
+  diff_data: { field: string; before: unknown; after: unknown }[];
+  status: string;
+  validation_issues: string[];
+  created_at: string;
+};
 export type SearchConfig = {
   id: number;
   name: string;
@@ -193,6 +206,32 @@ export const saveQA = (id: number, entry: QAInput) =>
 export const deleteQA = (id: number) =>
   request<void>(`/qa-bank/${id}`, { method: "DELETE" });
 export const getResumes = () => request<Resume[]>("/resumes");
+export const getTailoredResumes = () => request<TailoredResume[]>("/tailored-resumes");
+export const tailorJob = (
+  jobId: number,
+  input: { resume_id?: number; application_id?: number; generate_cover_letter: boolean },
+) =>
+  request<TailoredResume>(`/jobs/${jobId}/tailor`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+export const decideTailoredResume = (id: number, decision: "approve" | "reject") =>
+  request<TailoredResume>(`/tailored-resumes/${id}/decision`, {
+    method: "POST",
+    body: JSON.stringify({ decision }),
+  });
+export async function downloadTailoredResume(id: number) {
+  const response = await fetch(`${apiBase}/tailored-resumes/${id}/pdf`, {
+    headers: apiToken ? { "X-ApplyPilot-Token": apiToken } : {},
+  });
+  if (!response.ok) throw new Error(`Could not download tailored resume (${response.status})`);
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = `resume-${id}.pdf`;
+  link.click();
+  URL.revokeObjectURL(objectUrl);
+}
 export async function downloadResume(id: number, filename: string) {
   const response = await fetch(`${apiBase}/resumes/${id}/file`, {
     headers: apiToken ? { "X-ApplyPilot-Token": apiToken } : {},

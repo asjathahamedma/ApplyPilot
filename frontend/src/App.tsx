@@ -35,6 +35,7 @@ import {
   getPendingActions,
   getStatus,
   connectPendingActionEvents,
+  decideTailoredResume,
   resolvePendingAction,
   type Job,
   type PendingAction,
@@ -49,6 +50,7 @@ const navigation = [
   { label: "Job search", icon: Search },
   { label: "Applications", icon: BriefcaseBusiness },
   { label: "Resumes", icon: FileText },
+  { label: "Tailoring", icon: Sparkles },
   { label: "Profile", icon: UserRound },
   { label: "Q&A bank", icon: BookOpen },
   { label: "Accounts", icon: Globe2 },
@@ -124,16 +126,36 @@ function App() {
     };
     return () => socket.close();
   }, [queryClient]);
-  const resolveAction = useMutation({
+  const resolveAction = useMutation<
+    unknown,
+    Error,
+    {
+      id: number;
+      decision: PendingActionDecision;
+      answer: string;
+      actionType?: string;
+      tailoredResumeId?: number;
+    }
+  >({
     mutationFn: ({
       id,
       decision,
       answer,
+      actionType,
+      tailoredResumeId,
     }: {
       id: number;
       decision: PendingActionDecision;
       answer: string;
-    }) => resolvePendingAction(id, decision, answer),
+      actionType?: string;
+      tailoredResumeId?: number;
+    }) =>
+      actionType === "tailored_resume_review" && tailoredResumeId
+        ? decideTailoredResume(
+            tailoredResumeId,
+            decision === "answer" ? "approve" : "reject",
+          )
+        : resolvePendingAction(id, decision, answer),
     onSuccess: (_action, variables) => {
       handledActions.current.add(variables.id);
       setActiveAction((current) => current?.id === variables.id ? null : current);
@@ -151,7 +173,13 @@ function App() {
   });
   const resolveActionFromModal = useCallback(
     (decision: PendingActionDecision, answer: string) => {
-      if (activeAction) resolveAction.mutate({ id: activeAction.id, decision, answer });
+      if (activeAction) resolveAction.mutate({
+        id: activeAction.id,
+        decision,
+        answer,
+        actionType: activeAction.action_type,
+        tailoredResumeId: Number(activeAction.details.tailored_resume_id) || undefined,
+      });
     },
     [activeAction, resolveAction],
   );
@@ -414,7 +442,7 @@ function App() {
           <p className="mt-6 text-center text-[10px] text-slate-400">
             Your workspace is local to this device. Take it one application at a time.
           </p>
-        </div> : page === "Job search" || page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><div className="rounded-xl border border-blue-100 bg-blue-50/70 p-6"><h1 className="text-[22px] font-bold">{page}</h1><p className="mt-2 text-[12px] text-slate-500">This workspace is ready for the next ApplyPilot phase.</p></div></div> : <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><WorkspacePage page={page as "Profile" | "Q&A bank" | "Resumes" | "Search settings" | "Settings" | "Accounts"} /></div>}
+        </div> : page === "Job search" || page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><div className="rounded-xl border border-blue-100 bg-blue-50/70 p-6"><h1 className="text-[22px] font-bold">{page}</h1><p className="mt-2 text-[12px] text-slate-500">This workspace is ready for the next ApplyPilot phase.</p></div></div> : <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><WorkspacePage page={page as "Profile" | "Q&A bank" | "Resumes" | "Tailoring" | "Search settings" | "Settings" | "Accounts"} /></div>}
       </main>
       {activeAction && (
         <PendingActionModal
