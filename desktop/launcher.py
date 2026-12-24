@@ -4,6 +4,7 @@ import socket
 import sys
 import threading
 import time
+import webbrowser
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -14,6 +15,35 @@ from backend.app.main import create_app
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+WEBVIEW2_DOWNLOAD_URL = "https://developer.microsoft.com/microsoft-edge/webview2/"
+
+
+def _webview2_runtime_installed() -> bool:
+    if os.name != "nt":
+        return True
+
+    import winreg
+
+    runtime_key = (
+        r"SOFTWARE\Microsoft\EdgeUpdate\Clients"
+        r"\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    )
+    for root, access in (
+        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
+        (winreg.HKEY_CURRENT_USER, 0),
+    ):
+        try:
+            with winreg.OpenKey(root, runtime_key, 0, winreg.KEY_READ | access) as key:
+                installed_version, _ = winreg.QueryValueEx(key, "pv")
+            if installed_version and installed_version != "0.0.0.0":
+                return True
+        except (FileNotFoundError, OSError):
+            continue
+    return False
+
+
+def _bundle_root() -> Path:
+    return Path(getattr(sys, "_MEIPASS", REPOSITORY_ROOT))
 
 
 class SingleInstanceLock:
@@ -66,7 +96,7 @@ def _frontend_url(api_base: str, api_token: str) -> str:
         separator = "&" if "?" in development_url else "?"
         return f"{development_url}{separator}{query}"
 
-    index_file = REPOSITORY_ROOT / "frontend" / "dist" / "index.html"
+    index_file = _bundle_root() / "frontend" / "dist" / "index.html"
     if not index_file.is_file():
         raise FileNotFoundError(
             "Frontend build not found. Run 'npm run build' in frontend/ first."
@@ -75,6 +105,17 @@ def _frontend_url(api_base: str, api_token: str) -> str:
 
 
 def main() -> int:
+    if not _webview2_runtime_installed():
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            "ApplyPilot requires the Microsoft Edge WebView2 Runtime. "
+            "Install it from the Microsoft download page, then start ApplyPilot again.",
+            "WebView2 Runtime required",
+            0x40,
+        )
+        webbrowser.open(WEBVIEW2_DOWNLOAD_URL)
+        return 1
+
     lock = SingleInstanceLock()
     if not lock.acquire():
         print("ApplyPilot is already running.")

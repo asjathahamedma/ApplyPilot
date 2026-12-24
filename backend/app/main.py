@@ -42,6 +42,7 @@ from backend.app.services.search_scoring import JobScorer
 from backend.app.db.base import Base
 from backend.app.db.session import engine as default_engine, get_db
 from backend.app.config import settings
+from backend.app.version import APP_VERSION
 from backend.app.models import (
     Application,
     ApplicationAnswer,
@@ -190,7 +191,7 @@ def create_app(
 
     app = FastAPI(
         title="ApplyPilot API",
-        version="0.1.0",
+        version=APP_VERSION,
         description="Local API for the ApplyPilot desktop application.",
         lifespan=lifespan,
     )

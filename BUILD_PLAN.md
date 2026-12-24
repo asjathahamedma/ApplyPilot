@@ -12,7 +12,7 @@
 | 8. Platform handlers | complete | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
 | 9. Resume tailoring | complete | Per-job resume tailoring, no-fabrication validation, optional cover letters, approval review |
 | 10. Dashboard | complete | All dashboard pages, themes, charts, logs and exports |
-| 11. Packaging | pending | PyInstaller, Inno Setup, CI and GitHub Releases |
+| 11. Packaging | complete | PyInstaller, Inno Setup, CI and GitHub Releases |
 | 12. Tests and docs | pending | Backend/frontend/browser tests and documentation |
 
 ## Commit checkpoints
@@ -26,7 +26,7 @@
 - [x] Commit Phase 8
 - [x] Commit Phase 9
 - [x] Commit Phase 10
-- [ ] Commit Phase 11
+- [x] Commit Phase 11
 - [ ] Commit Phase 12
 
 ## Phase 1 delivery
@@ -194,3 +194,16 @@
 - Added focused API coverage for manual applications, CSV and JSON export,
   screenshot retrieval, logs, and deletion. Verified the frontend production
   build and backend test suite.
+
+## Phase 11 delivery
+
+- Added a Windows PyInstaller bundle with the production frontend, resume
+  template, pywebview resources, Playwright Python driver, and application
+  metadata. The project version in `pyproject.toml` drives the API/UI version,
+  installer, and release workflows.
+- Added a Windows build script and Inno Setup installer that checks for and
+  installs the Evergreen WebView2 Runtime when needed, plus a portable ZIP.
+  Application data remains under the user's application-data directory.
+- Added Windows CI and tagged GitHub Release workflows for tests, frontend
+  compilation, packaging, and publishing both release assets. See
+  `docs/packaging.md` for local packaging prerequisites and commands.
