@@ -23,6 +23,7 @@ if installed_version("applypilot") != APP_VERSION:
 playwright_datas, playwright_binaries, playwright_hidden = collect_all("playwright")
 webview_datas, webview_binaries, webview_hidden = collect_all("webview")
 uvicorn_hidden = collect_submodules("uvicorn")
+backend_hidden = collect_submodules("backend.app")
 
 frontend_datas = [
     (str(path), str(Path("frontend") / "dist" / path.relative_to(FRONTEND_DIST)))
@@ -39,7 +40,12 @@ datas = (
     + copy_metadata("applypilot")
 )
 binaries = playwright_binaries + webview_binaries
-hiddenimports = playwright_hidden + webview_hidden + uvicorn_hidden
+hiddenimports = (
+    playwright_hidden
+    + webview_hidden
+    + uvicorn_hidden
+    + backend_hidden
+)
 
 a = Analysis(
     [str(ROOT / "desktop" / "launcher.py")],
