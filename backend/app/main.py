@@ -1,8 +1,12 @@
 import asyncio
+import base64
+import csv
+import io
 import mimetypes
 import secrets
 import threading
 import uuid
+import shutil
 from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -27,7 +31,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -72,7 +76,9 @@ from backend.app.services.login_check import (
 )
 from backend.app.schemas.api import (
     ApplicationCreate,
+    ApplicationUpdate,
     ApplicationRead,
+    ManualApplicationCreate,
     HealthRead,
     JobRead,
     PendingActionCreate,
@@ -84,6 +90,7 @@ from backend.app.schemas.api import (
     QABankPayload,
     QABankRead,
     ResumeRead,
+    ResumeContentUpdate,
     ResumeUpdate,
     SearchConfigPayload,
     SearchConfigRead,
@@ -309,6 +316,226 @@ def create_app(
             latest_search_runs=latest_runs,
         )
 
+    @app.get("/logs", dependencies=[Depends(_check_api_token)])
+    def list_logs(
+        db: Annotated[Session, Depends(get_db)],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        level: Annotated[str | None, Query(max_length=30)] = None,
+    ) -> list[dict[str, Any]]:
+        query = select(RunLog)
+        if level:
+            query = query.where(RunLog.level == level)
+        logs = db.scalars(query.order_by(RunLog.created_at.desc()).limit(limit))
+        return [{
+            "id": log.id,
+            "level": log.level,
+            "category": log.category,
+            "message": log.message,
+            "details": log.details or {},
+            "created_at": log.created_at,
+        } for log in logs]
+
+    @app.get("/data/export", dependencies=[Depends(_check_api_token)])
+    def export_all_data(
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        def rows(model: Any, serializer: Any) -> list[dict[str, Any]]:
+            return [
+                serializer(item)
+                for item in db.scalars(select(model).order_by(model.id))
+            ]
+
+        data_root = request.app.state.data_dir.resolve()
+        resume_root = (data_root / "resumes").resolve()
+        def serialize_resume(item: Resume) -> dict[str, Any]:
+            file_path = Path(item.file_path).resolve()
+            return {
+                "id": item.id,
+                "title": item.title,
+                "original_filename": item.original_filename,
+                "mime_type": item.mime_type,
+                "is_primary": item.is_primary,
+                "parsed_data": item.parsed_data,
+                "content_text": item.content_text,
+                "created_at": item.created_at,
+                "updated_at": item.updated_at,
+                "file_path": (
+                    file_path.relative_to(data_root).as_posix()
+                    if file_path.parent == resume_root and file_path.is_file()
+                    else None
+                ),
+            }
+
+        resumes = rows(Resume, serialize_resume)
+        workspace_files = []
+        screenshot_root = (data_root / "application-screenshots").resolve()
+        def serialize_form_snapshots(snapshots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            result = []
+            for snapshot in snapshots or []:
+                item = dict(snapshot)
+                raw_path = item.get("screenshot")
+                if raw_path and not str(raw_path).startswith("data:image/"):
+                    resolved = Path(str(raw_path)).resolve()
+                    if resolved.is_relative_to(screenshot_root):
+                        item["screenshot"] = resolved.relative_to(data_root).as_posix()
+                result.append(item)
+            return result
+
+        for folder in ("resumes", "tailored-resumes", "application-screenshots"):
+            root = (data_root / folder).resolve()
+            if root.parent != data_root or not root.is_dir():
+                continue
+            for path in root.rglob("*"):
+                resolved = path.resolve()
+                if path.is_file() and resolved.is_relative_to(root):
+                    workspace_files.append({
+                        "path": path.relative_to(data_root).as_posix(),
+                        "mime_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                        "file_base64": base64.b64encode(path.read_bytes()).decode("ascii"),
+                    })
+        return {
+            "format": "applypilot-export-v1",
+            "exported_at": datetime.now(timezone.utc),
+            "profile": rows(Profile, lambda item: {
+                "id": item.id, "full_name": item.full_name, "email": item.email,
+                "phone": item.phone, "location": item.location, "headline": item.headline,
+                "summary": item.summary, "linkedin_url": item.linkedin_url,
+                "portfolio_url": item.portfolio_url, "years_experience": item.years_experience,
+                "created_at": item.created_at, "updated_at": item.updated_at,
+            }),
+            "jobs": rows(Job, lambda item: {
+                "id": item.id, "external_id": item.external_id, "dedupe_key": item.dedupe_key,
+                "source": item.source, "title": item.title,
+                "company": item.company, "location": item.location, "job_url": item.job_url,
+                "description": item.description, "status": item.status,
+                "match_score": item.match_score, "posted_at": item.posted_at,
+                "details": item.details, "created_at": item.created_at, "updated_at": item.updated_at,
+            }),
+            "applications": rows(Application, lambda item: {
+                "id": item.id, "job_id": item.job_id, "status": item.status,
+                "applied_at": item.applied_at, "tracking_url": item.tracking_url,
+                "notes": item.notes, "form_state": item.form_state,
+                "form_snapshots": serialize_form_snapshots(item.form_snapshots),
+                "created_at": item.created_at,
+                "updated_at": item.updated_at,
+            }),
+            "application_answers": rows(ApplicationAnswer, lambda item: {
+                "id": item.id, "application_id": item.application_id,
+                "question": item.question, "answer": item.answer, "source": item.source,
+                "created_at": item.created_at,
+            }),
+            "pending_actions": rows(PendingAction, lambda item: {
+                "id": item.id, "job_id": item.job_id, "application_id": item.application_id,
+                "action_type": item.action_type, "title": item.title, "message": item.message,
+                "details": item.details, "screenshot": item.screenshot, "ai_suggestion": item.ai_suggestion,
+                "timeout_seconds": item.timeout_seconds, "status": item.status,
+                "created_at": item.created_at, "expires_at": item.expires_at,
+                "resolved_at": item.resolved_at,
+            }),
+            "qa_bank": rows(QABank, lambda item: {
+                "id": item.id, "question": item.question, "answer": item.answer,
+                "category": item.category, "tags": item.tags,
+                "created_at": item.created_at, "updated_at": item.updated_at,
+            }),
+            "resumes": resumes,
+            "tailored_resumes": rows(TailoredResume, lambda item: {
+                "id": item.id, "application_id": item.application_id, "job_id": item.job_id,
+                "resume_id": item.resume_id, "content_data": item.content_data,
+                "cover_letter": item.cover_letter, "diff_data": item.diff_data,
+                "status": item.status, "validation_issues": item.validation_issues,
+                "output_path": (
+                    Path(item.output_path).resolve().relative_to(data_root).as_posix()
+                    if item.output_path
+                    and Path(item.output_path).resolve().is_relative_to(data_root)
+                    else None
+                ),
+                "created_at": item.created_at,
+            }),
+            "search_configs": rows(SearchConfig, lambda item: {
+                "id": item.id, "name": item.name, "enabled": item.enabled,
+                "platform": item.platform, "keywords": item.keywords,
+                "locations": item.locations, "job_titles": item.job_titles, "filters": item.filters,
+                "created_at": item.created_at, "updated_at": item.updated_at,
+            }),
+            "search_runs": rows(SearchRun, lambda item: {
+                "id": item.id, "search_config_id": item.search_config_id,
+                "platforms": item.platforms, "status": item.status, "control": item.control,
+                "settings": item.settings, "found_count": item.found_count,
+                "queued_count": item.queued_count, "skipped_count": item.skipped_count,
+                "duplicate_count": item.duplicate_count, "error": item.error,
+                "created_at": item.created_at, "started_at": item.started_at,
+                "finished_at": item.finished_at,
+            }),
+            "settings": rows(Setting, lambda item: {
+                "key": item.key, "value": item.value, "updated_at": item.updated_at,
+            }),
+            "logs": rows(RunLog, lambda item: {
+                "id": item.id, "level": item.level, "category": item.category,
+                "message": item.message, "details": item.details, "created_at": item.created_at,
+            }),
+            "files": workspace_files,
+        }
+
+    @app.delete("/data", status_code=status.HTTP_204_NO_CONTENT,
+                dependencies=[Depends(_check_api_token)])
+    def delete_all_data(request: Request, db: Annotated[Session, Depends(get_db)]) -> Response:
+        for model in (
+            ApplicationAnswer, PendingAction, TailoredResume, Application, Job,
+            SearchRun, SearchConfig, Resume, Profile, QABank, RunLog, Setting,
+        ):
+            db.execute(delete(model))
+        db.commit()
+        for folder in ("resumes", "tailored-resumes", "application-screenshots"):
+            path = (request.app.state.data_dir / folder).resolve()
+            if path.parent == request.app.state.data_dir.resolve():
+                shutil.rmtree(path, ignore_errors=True)
+        with request.app.state.browser_profile_lock:
+            browser = request.app.state.browser_profile
+            request.app.state.browser_profile = None
+            if browser is not None and callable(getattr(browser, "close", None)):
+                try:
+                    browser.close()
+                except Exception:
+                    pass
+        browser_path = (request.app.state.data_dir / "browser-profile").resolve()
+        if browser_path.parent == request.app.state.data_dir.resolve():
+            shutil.rmtree(browser_path, ignore_errors=True)
+        for name in _SECRET_NAMES:
+            try:
+                remove_secret(name)
+            except Exception:
+                pass
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/updates/check", dependencies=[Depends(_check_api_token)])
+    def check_for_updates() -> dict[str, Any]:
+        current = app.version
+        try:
+            response = httpx.get(
+                "https://api.github.com/repos/asjathahamedma/ApplyPilot/releases/latest",
+                headers={"Accept": "application/vnd.github+json"},
+                timeout=2.5,
+            )
+            if response.status_code == 404:
+                return {"current_version": current, "latest_version": None,
+                        "update_available": False, "checked": True}
+            response.raise_for_status()
+            release = response.json()
+            latest = str(release.get("tag_name", "")).removeprefix("v")
+            current_parts = tuple(int(part) for part in current.split(".") if part.isdigit())
+            latest_parts = tuple(int(part) for part in latest.split(".") if part.isdigit())
+            return {
+                "current_version": current,
+                "latest_version": latest or None,
+                "update_available": bool(latest_parts and latest_parts > current_parts),
+                "url": release.get("html_url"),
+                "checked": True,
+            }
+        except Exception:
+            return {"current_version": current, "latest_version": None,
+                    "update_available": False, "checked": False}
+
     @app.get("/jobs", response_model=list[JobRead], dependencies=[Depends(_check_api_token)])
     def list_jobs(
         db: Annotated[Session, Depends(get_db)],
@@ -351,6 +578,74 @@ def create_app(
         return application
 
     @app.get(
+        "/applications",
+        response_model=list[dict[str, Any]],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_applications(
+        db: Annotated[Session, Depends(get_db)],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> list[dict[str, Any]]:
+        applications = list(
+            db.scalars(select(Application).order_by(Application.updated_at.desc()).limit(limit))
+        )
+        results = []
+        for application in applications:
+            job = db.get(Job, application.job_id) if application.job_id else None
+            answers = list(
+                db.scalars(
+                    select(ApplicationAnswer)
+                    .where(ApplicationAnswer.application_id == application.id)
+                    .order_by(ApplicationAnswer.id)
+                )
+            )
+            results.append({
+                **ApplicationRead.model_validate(application).model_dump(mode="json"),
+                "job": JobRead.model_validate(job).model_dump(mode="json") if job else None,
+                "answers": [
+                    {"id": answer.id, "question": answer.question, "answer": answer.answer,
+                     "source": answer.source}
+                    for answer in answers
+                ],
+            })
+        return results
+
+    @app.post(
+        "/applications/manual",
+        response_model=ApplicationRead,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def create_manual_application(
+        payload: ManualApplicationCreate,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> Application:
+        job = Job(
+            source="manual",
+            title=payload.title.strip(),
+            company=payload.company.strip(),
+            location=payload.location.strip(),
+            job_url=payload.job_url.strip(),
+            status="manual",
+            description="",
+            details={},
+        )
+        db.add(job)
+        db.flush()
+        application = Application(
+            job_id=job.id,
+            tracking_url=payload.job_url.strip(),
+            notes=payload.notes.strip(),
+            status="saved",
+            form_state={},
+            form_snapshots=[],
+        )
+        db.add(application)
+        db.commit()
+        db.refresh(application)
+        return application
+
+    @app.get(
         "/applications/{application_id}",
         response_model=ApplicationRead,
         dependencies=[Depends(_check_api_token)],
@@ -362,6 +657,86 @@ def create_app(
         if application is None:
             raise HTTPException(status_code=404, detail="Application not found")
         return application
+
+    @app.get(
+        "/applications/{application_id}/screenshots/{index}",
+        dependencies=[Depends(_check_api_token)],
+    )
+    def get_application_screenshot(
+        application_id: int,
+        index: int,
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> FileResponse:
+        application = db.get(Application, application_id)
+        if application is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        snapshots = application.form_snapshots or []
+        if index < 0 or index >= len(snapshots):
+            raise HTTPException(status_code=404, detail="Screenshot not found")
+        raw_path = snapshots[index].get("screenshot")
+        if not raw_path:
+            raise HTTPException(status_code=404, detail="Screenshot not found")
+        screenshot_path = Path(str(raw_path)).resolve()
+        screenshot_root = (request.app.state.data_dir / "application-screenshots").resolve()
+        expected_parent = (screenshot_root / str(application_id)).resolve()
+        if screenshot_path.parent != expected_parent or not screenshot_path.is_file():
+            raise HTTPException(status_code=404, detail="Screenshot not found")
+        return FileResponse(screenshot_path, media_type="image/png")
+
+    @app.patch(
+        "/applications/{application_id}",
+        response_model=ApplicationRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def update_application(
+        application_id: int,
+        payload: ApplicationUpdate,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> Application:
+        application = db.get(Application, application_id)
+        if application is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        for key, value in payload.model_dump(exclude_unset=True).items():
+            setattr(application, key, value)
+        if application.status == "applied" and application.applied_at is None:
+            application.applied_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(application)
+        return application
+
+    @app.get("/applications/export/csv", dependencies=[Depends(_check_api_token)])
+    def export_applications_csv(db: Annotated[Session, Depends(get_db)]) -> Response:
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow([
+            "application_id", "status", "applied_at", "created_at", "title",
+            "company", "location", "job_url", "tracking_url", "notes",
+            "question", "answer", "answer_source",
+        ])
+        applications = db.scalars(select(Application).order_by(Application.created_at.desc()))
+        for application in applications:
+            job = db.get(Job, application.job_id) if application.job_id else None
+            answers = list(db.scalars(
+                select(ApplicationAnswer)
+                .where(ApplicationAnswer.application_id == application.id)
+                .order_by(ApplicationAnswer.id)
+            ))
+            rows = answers or [None]
+            for answer in rows:
+                writer.writerow([
+                    application.id, application.status, application.applied_at,
+                    application.created_at, job.title if job else "",
+                    job.company if job else "", job.location if job else "",
+                    job.job_url if job else "", application.tracking_url,
+                    application.notes, answer.question if answer else "",
+                    answer.answer if answer else "", answer.source if answer else "",
+                ])
+        return Response(
+            content=output.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="applypilot-applications.csv"'},
+        )
 
     def _application_browser(request: Request) -> Any:
         browser = request.app.state.browser_profile
@@ -1540,6 +1915,43 @@ def create_app(
             content_text=text,
             parsed_data=parsed,
         )
+
+    @app.put(
+        "/resumes/{resume_id}/content",
+        dependencies=[Depends(_check_api_token)],
+    )
+    def save_resume_content(
+        resume_id: int,
+        payload: ResumeContentUpdate,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        resume = db.get(Resume, resume_id)
+        if resume is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        try:
+            content = StructuredResume.model_validate(payload.parsed_data)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid structured resume: {exc}") from exc
+        resume.parsed_data = content.model_dump()
+        db.commit()
+        return {"resume_id": resume.id, "parsed_data": resume.parsed_data}
+
+    @app.get(
+        "/resumes/{resume_id}/content",
+        dependencies=[Depends(_check_api_token)],
+    )
+    def get_resume_content(
+        resume_id: int,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        resume = db.get(Resume, resume_id)
+        if resume is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        return {
+            "resume_id": resume.id,
+            "content_text": resume.content_text,
+            "parsed_data": resume.parsed_data or {},
+        }
 
     @app.post(
         "/resumes/{resume_id}/review",

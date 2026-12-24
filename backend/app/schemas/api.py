@@ -73,6 +73,10 @@ class ResumeUpdate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
 
 
+class ResumeContentUpdate(BaseModel):
+    parsed_data: dict[str, Any]
+
+
 class SecretPayload(BaseModel):
     value: str = Field(min_length=1, max_length=10000)
 
@@ -123,6 +127,20 @@ class JobRead(BaseModel):
 class ApplicationCreate(BaseModel):
     job_id: int = Field(ge=1)
     tracking_url: str = Field(default="", max_length=1500)
+
+
+class ManualApplicationCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    company: str = Field(default="", max_length=300)
+    location: str = Field(default="", max_length=300)
+    job_url: str = Field(default="", max_length=1500)
+    notes: str = Field(default="", max_length=20000)
+
+
+class ApplicationUpdate(BaseModel):
+    status: str | None = Field(default=None, min_length=1, max_length=50)
+    notes: str | None = Field(default=None, max_length=20000)
+    tracking_url: str | None = Field(default=None, max_length=1500)
 
 
 class ApplicationRead(BaseModel):

@@ -11,7 +11,7 @@
 | 7. Generic forms | complete | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
 | 8. Platform handlers | complete | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
 | 9. Resume tailoring | complete | Per-job resume tailoring, no-fabrication validation, optional cover letters, approval review |
-| 10. Dashboard | pending | All dashboard pages, themes, charts, logs and exports |
+| 10. Dashboard | complete | All dashboard pages, themes, charts, logs and exports |
 | 11. Packaging | pending | PyInstaller, Inno Setup, CI and GitHub Releases |
 | 12. Tests and docs | pending | Backend/frontend/browser tests and documentation |
 
@@ -25,7 +25,7 @@
 - [x] Commit Phase 7
 - [x] Commit Phase 8
 - [x] Commit Phase 9
-- [ ] Commit Phase 10
+- [x] Commit Phase 10
 - [ ] Commit Phase 11
 - [ ] Commit Phase 12
 
@@ -174,3 +174,23 @@
 - Added the `0006_resume_tailoring` migration and focused coverage for
   fabrication checks, retry and fallback behavior, PDF/JSON persistence,
   application approval, and cover-letter validation.
+
+## Phase 10 delivery
+
+- Completed the responsive dashboard with searchable/filterable job results and
+  details, manual application creation, application tracking and answers,
+  resume downloads, per-step screenshots, CSV export, and a needs-attention
+  queue. Added job-search start, pause/resume, and stop controls.
+- Added the platform and application-pipeline charts, activity logs, profile
+  completeness, light/dark themes, and a GitHub release update-check banner.
+  Completed workspace controls for Q&A JSON import/export and structured base
+  resume editing alongside the tailored-resume review workspace.
+- Added authenticated application listing/status/notes APIs, manual application
+  creation, screenshot retrieval, application CSV and full JSON exports, logs,
+  resume-content editing, and delete-all-data. Full exports include uploaded
+  resumes and generated/screenshots files; OS credentials and browser sessions
+  are intentionally excluded. Delete-all removes workspace files, browser
+  sessions, records, and stored credentials.
+- Added focused API coverage for manual applications, CSV and JSON export,
+  screenshot retrieval, logs, and deletion. Verified the frontend production
+  build and backend test suite.

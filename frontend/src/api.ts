@@ -8,12 +8,58 @@ export type Status = {
 
 export type Job = {
   id: number;
+  source?: string;
   title: string;
   company: string;
   location: string;
+  job_url?: string;
+  description?: string;
+  details?: Record<string, unknown>;
   status: string;
   match_score: number | null;
   created_at: string;
+};
+export type ApplicationAnswer = {
+  id: number;
+  question: string;
+  answer: string;
+  source: string;
+};
+export type Application = {
+  id: number;
+  job_id: number | null;
+  status: string;
+  applied_at: string | null;
+  tracking_url: string;
+  notes: string;
+  form_state: Record<string, unknown>;
+  form_snapshots: Record<string, unknown>[];
+  created_at: string;
+  updated_at: string;
+  job: Job | null;
+  answers: ApplicationAnswer[];
+};
+export type ApplicationDraft = {
+  title: string;
+  company: string;
+  location: string;
+  job_url: string;
+  notes: string;
+};
+export type RunLog = {
+  id: number;
+  level: string;
+  category: string;
+  message: string;
+  details: Record<string, unknown>;
+  created_at: string;
+};
+export type UpdateCheck = {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  checked: boolean;
+  url?: string;
 };
 
 export type PendingAction = {
@@ -162,6 +208,26 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const getStatus = () => request<Status>("/status");
 export const getJobs = () => request<Job[]>("/jobs?limit=100");
+export const getApplications = () => request<Application[]>("/applications?limit=500");
+export const createManualApplication = (draft: ApplicationDraft) =>
+  request<Application>("/applications/manual", { method: "POST", body: JSON.stringify(draft) });
+export const createApplication = (job_id: number, tracking_url = "") =>
+  request<Application>("/applications", { method: "POST", body: JSON.stringify({ job_id, tracking_url }) });
+export const updateApplication = (id: number, patch: Partial<Pick<Application, "status" | "notes" | "tracking_url">>) =>
+  request<Application>(`/applications/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+export const startApplicationForm = (id: number) =>
+  request<Record<string, unknown>>(`/applications/${id}/forms/start`, { method: "POST" });
+export const resumeApplicationForm = (id: number) =>
+  request<Record<string, unknown>>(`/applications/${id}/forms/resume`, { method: "POST" });
+export async function getApplicationScreenshot(applicationId: number, index: number) {
+  const response = await fetch(`${apiBase}/applications/${applicationId}/screenshots/${index}`, {
+    headers: apiToken ? { "X-ApplyPilot-Token": apiToken } : {},
+  });
+  if (!response.ok) throw new Error(`Could not load screenshot (${response.status})`);
+  return URL.createObjectURL(await response.blob());
+}
+export const getRunLogs = (limit = 100) => request<RunLog[]>(`/logs?limit=${limit}`);
+export const getUpdateCheck = () => request<UpdateCheck>("/updates/check");
 export const getPendingActions = () => request<PendingAction[]>("/pending-actions");
 export const createPendingAction = (
   action: Partial<PendingAction> & {
@@ -206,6 +272,12 @@ export const saveQA = (id: number, entry: QAInput) =>
 export const deleteQA = (id: number) =>
   request<void>(`/qa-bank/${id}`, { method: "DELETE" });
 export const getResumes = () => request<Resume[]>("/resumes");
+export const parseResume = (id: number) =>
+  request<{ resume_id: number; content_text: string; parsed_data: Record<string, unknown> }>(`/resumes/${id}/parse`, { method: "POST" });
+export const getResumeContent = (id: number) =>
+  request<{ resume_id: number; content_text: string; parsed_data: Record<string, unknown> }>(`/resumes/${id}/content`);
+export const saveResumeContent = (id: number, parsed_data: Record<string, unknown>) =>
+  request(`/resumes/${id}/content`, { method: "PUT", body: JSON.stringify({ parsed_data }) });
 export const getTailoredResumes = () => request<TailoredResume[]>("/tailored-resumes");
 export const tailorJob = (
   jobId: number,
@@ -294,6 +366,29 @@ export const openAccountLogin = (platform: string) =>
   request<AccountLoginResult>(`/accounts/${platform}/login`, { method: "POST" });
 export const checkAccountLogin = (platform: string) =>
   request<Account>(`/accounts/${platform}/check`, { method: "POST" });
+export async function downloadApplicationsCsv() {
+  const response = await fetch(`${apiBase}/applications/export/csv`, {
+    headers: apiToken ? { "X-ApplyPilot-Token": apiToken } : {},
+  });
+  if (!response.ok) throw new Error(`Could not export applications (${response.status})`);
+  downloadBlob(await response.blob(), "applypilot-applications.csv");
+}
+export async function downloadAllData() {
+  const response = await fetch(`${apiBase}/data/export`, {
+    headers: apiToken ? { "X-ApplyPilot-Token": apiToken } : {},
+  });
+  if (!response.ok) throw new Error(`Could not export workspace data (${response.status})`);
+  downloadBlob(await response.blob(), `applypilot-export-${new Date().toISOString().slice(0, 10)}.json`);
+}
+export const deleteAllData = () => request<void>("/data", { method: "DELETE" });
+function downloadBlob(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(objectUrl);
+}
 export function connectPendingActionEvents(
   onEvent: (event: { event: string; pending_action?: PendingAction }) => void,
 ) {

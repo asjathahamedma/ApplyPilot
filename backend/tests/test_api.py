@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from backend.app.db.base import Base
 from backend.app.main import create_app
-from backend.app.models import PendingAction
+from backend.app.models import Application, PendingAction, RunLog
 from backend.app.services import secret_store
 
 
@@ -84,6 +84,93 @@ def test_protected_endpoints_require_token_and_pending_actions_can_be_resolved(
     assert client.patch(
         f"/pending-actions/{action_id}", headers=headers, json={"status": "resolved"}
     ).json()["status"] == "resolved"
+
+
+def test_phase10_manual_application_list_update_and_csv_export(client: TestClient, tmp_path):
+    headers = {"X-ApplyPilot-Token": "test-token"}
+    created = client.post(
+        "/applications/manual",
+        headers=headers,
+        json={
+            "title": "Product designer",
+            "company": "Example Co",
+            "location": "Remote",
+            "job_url": "https://example.com/careers/role",
+            "notes": "Referral from a former colleague",
+        },
+    )
+    assert created.status_code == 201
+    application_id = created.json()["id"]
+
+    listed = client.get("/applications", headers=headers)
+    assert listed.status_code == 200
+    assert listed.json()[0]["job"]["title"] == "Product designer"
+    assert listed.json()[0]["notes"] == "Referral from a former colleague"
+    screenshot = tmp_path / "application-screenshots" / str(application_id) / "step-001.png"
+    screenshot.parent.mkdir(parents=True)
+    screenshot.write_bytes(b"image-data")
+    with Session(client.app.state.database_engine) as db:
+        application = db.get(Application, application_id)
+        application.form_snapshots = [{"step": 1, "screenshot": str(screenshot)}]
+        db.add(RunLog(level="info", category="application", message="Form captured"))
+        db.commit()
+    image = client.get(
+        f"/applications/{application_id}/screenshots/0",
+        headers=headers,
+    )
+    assert image.status_code == 200
+    assert image.content == b"image-data"
+    logs = client.get("/logs", headers=headers)
+    assert logs.status_code == 200
+    assert logs.json()[0]["message"] == "Form captured"
+
+    updated = client.patch(
+        f"/applications/{application_id}",
+        headers=headers,
+        json={"status": "applied", "notes": "Submitted today"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "applied"
+    assert updated.json()["applied_at"] is not None
+
+    exported = client.get("/applications/export/csv", headers=headers)
+    assert exported.status_code == 200
+    assert "Product designer" in exported.text
+    assert "Submitted today" in exported.text
+
+
+def test_phase10_data_export_and_delete_all(client: TestClient, tmp_path):
+    headers = {"X-ApplyPilot-Token": "test-token"}
+    created = client.post(
+        "/applications/manual",
+        headers=headers,
+        json={"title": "Researcher", "company": "Example"},
+    )
+    assert created.status_code == 201
+    assert client.put(
+        "/profile", headers=headers, json={"full_name": "Avery Applicant"}
+    ).status_code == 200
+    assert client.post(
+        "/resumes",
+        headers=headers,
+        files={"file": ("resume.pdf", b"resume data", "application/pdf")},
+    ).status_code == 201
+
+    exported = client.get("/data/export", headers=headers)
+    assert exported.status_code == 200
+    data = exported.json()
+    assert data["format"] == "applypilot-export-v1"
+    assert data["applications"][0]["status"] == "saved"
+    assert data["profile"][0]["full_name"] == "Avery Applicant"
+    assert data["resumes"][0]["file_path"].startswith("resumes/")
+    assert data["files"][0]["file_base64"]
+
+    deleted = client.delete("/data", headers=headers)
+    assert deleted.status_code == 204
+    assert client.get("/applications", headers=headers).json() == []
+    assert client.get("/jobs", headers=headers).json() == []
+    assert client.get("/profile", headers=headers).json() is None
+    assert not (tmp_path / "resumes").exists()
 
 
 def test_qa_bank_is_prefilled_and_supports_crud(client: TestClient):

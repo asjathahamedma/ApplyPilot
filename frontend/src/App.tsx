@@ -13,6 +13,8 @@ import {
   FileText,
   Globe2,
   LayoutDashboard,
+  ListChecks,
+  ScrollText,
   Plus,
   Search,
   Settings2,
@@ -27,11 +29,17 @@ import {
   Tooltip,
   XAxis,
   YAxis,
+  Bar,
+  BarChart,
 } from "recharts";
 
 import {
   getSettings,
   getJobs,
+  getApplications,
+  getDashboardSummary,
+  getProfile,
+  getUpdateCheck,
   getPendingActions,
   getStatus,
   connectPendingActionEvents,
@@ -44,16 +52,20 @@ import {
 import SetupWizard from "./SetupWizard";
 import WorkspacePage from "./WorkspacePages";
 import PendingActionModal from "./PendingActionModal";
+import { ApplicationsPage, JobsPage, LogsPage, ManualApplyPage, NeedsAttentionPage } from "./DashboardPages";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard },
-  { label: "Job search", icon: Search },
+  { label: "Jobs", icon: Search },
   { label: "Applications", icon: BriefcaseBusiness },
+  { label: "Manual Apply", icon: Plus },
+  { label: "Needs Attention", icon: ListChecks },
   { label: "Resumes", icon: FileText },
   { label: "Tailoring", icon: Sparkles },
   { label: "Profile", icon: UserRound },
   { label: "Q&A bank", icon: BookOpen },
   { label: "Accounts", icon: Globe2 },
+  { label: "Logs", icon: ScrollText },
 ];
 
 function initials(name: string) {
@@ -89,6 +101,10 @@ function App() {
   const statusQuery = useQuery({ queryKey: ["status"], queryFn: getStatus });
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   const jobsQuery = useQuery({ queryKey: ["jobs"], queryFn: getJobs });
+  const applicationsQuery = useQuery({ queryKey: ["applications"], queryFn: getApplications });
+  const dashboardQuery = useQuery({ queryKey: ["dashboard"], queryFn: getDashboardSummary });
+  const profileQuery = useQuery({ queryKey: ["profile"], queryFn: getProfile });
+  const updateQuery = useQuery({ queryKey: ["update-check"], queryFn: getUpdateCheck, staleTime: 60 * 60 * 1000 });
   const actionsQuery = useQuery({
     queryKey: ["pending-actions"],
     queryFn: getPendingActions,
@@ -185,6 +201,7 @@ function App() {
   );
 
   const jobs = jobsQuery.data ?? [];
+  const applications = applicationsQuery.data ?? [];
   const activity = useMemo(() => activityFor(jobs), [jobs]);
   const hasActivity = activity.some((day) => day.jobs > 0);
   const connectionError = statusQuery.isError || jobsQuery.isError || actionsQuery.isError;
@@ -197,14 +214,30 @@ function App() {
     settingsQuery.data?.some(
       (setting) => setting.key === "wizard_complete" && setting.value === true,
     ) === true;
+  const themeValue = settingsQuery.data?.find((setting) => setting.key === "theme")?.value;
+  useEffect(() => {
+    document.documentElement.dataset.theme = themeValue === "dark" ? "dark" : "light";
+  }, [themeValue]);
+  const profileFields = profileQuery.data
+    ? [profileQuery.data.full_name, profileQuery.data.email, profileQuery.data.phone, profileQuery.data.location, profileQuery.data.headline, profileQuery.data.summary, profileQuery.data.linkedin_url, profileQuery.data.portfolio_url]
+    : [];
+  const profileStrength = profileFields.length
+    ? Math.round((profileFields.filter(Boolean).length / profileFields.length) * 100)
+    : 0;
+  const applicationStatuses = Object.entries(
+    applications.reduce<Record<string, number>>((counts, application) => {
+      counts[application.status] = (counts[application.status] ?? 0) + 1;
+      return counts;
+    }, {}),
+  ).map(([status, count]) => ({ status: status.replaceAll("_", " "), applications: count }));
 
   if (settingsQuery.isSuccess && !wizardComplete) {
     return <SetupWizard onComplete={() => setSetupComplete(true)} />;
   }
 
   return (
-    <div className="min-h-screen bg-[#f7f9fc] text-ink">
-      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[248px] flex-col border-r border-slate-200/80 bg-white px-5 py-6 lg:flex">
+    <div className="min-h-screen bg-[#f7f9fc] text-ink" data-theme={themeValue === "dark" ? "dark" : "light"}>
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[248px] flex-col overflow-y-auto border-r border-slate-200/80 bg-white px-5 py-6 lg:flex">
         <a href="#" className="flex items-center gap-3 px-1">
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-accent text-white shadow-lg shadow-blue-200">
             <Sparkles size={20} strokeWidth={2.4} />
@@ -300,6 +333,13 @@ function App() {
             </button>
           </div>
         </header>
+        {(updateQuery.isError || updateQuery.data?.update_available || updateQuery.data?.checked) && (
+          <div className={`flex flex-wrap items-center justify-between gap-2 px-5 py-2 text-[11px] sm:px-8 ${updateQuery.data?.update_available ? "bg-blue-50 text-blue-800" : updateQuery.isError || updateQuery.data?.checked === false ? "bg-amber-50 text-amber-800" : "bg-emerald-50/70 text-emerald-800"}`}>
+            <span>{updateQuery.data?.update_available ? `ApplyPilot ${updateQuery.data.latest_version} is available (current ${updateQuery.data.current_version}).` : updateQuery.isError || updateQuery.data?.checked === false ? "The update check could not reach GitHub." : `ApplyPilot ${updateQuery.data?.current_version} · update check complete.`}</span>
+            {updateQuery.data?.update_available && updateQuery.data.url && <a className="font-semibold underline" href={updateQuery.data.url} target="_blank" rel="noreferrer">View release</a>}
+            {(updateQuery.isError || updateQuery.data?.checked === false) && <button className="font-semibold underline" onClick={() => void updateQuery.refetch()}>Retry</button>}
+          </div>
+        )}
 
         {page === "Overview" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9">
           <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
@@ -314,7 +354,7 @@ function App() {
             </div>
             <button
               type="button"
-              onClick={() => setPage("Search settings")}
+              onClick={() => setPage("Jobs")}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-[12px] font-semibold text-white shadow-sm shadow-blue-200 transition hover:bg-blue-700"
             >
               <Plus size={16} />
@@ -332,7 +372,7 @@ function App() {
             <StatCard title="Jobs found" value={jobCount} detail="Across your job searches" icon={Search} tint="blue" trend="Explore roles" />
             <StatCard title="Applications" value={applicationCount} detail="Jobs you’re tracking" icon={BriefcaseBusiness} tint="violet" trend="Keep it moving" />
             <StatCard title="Awaiting review" value={actionCount} detail="Need your attention" icon={Clock3} tint="amber" trend={actionCount ? "Review now" : "All caught up"} />
-            <StatCard title="Profile strength" value="—" detail="Complete your profile" icon={Sparkles} tint="green" trend="Coming soon" />
+            <StatCard title="Profile strength" value={`${profileStrength}%`} detail="Profile completeness" icon={Sparkles} tint="green" trend={profileStrength >= 80 ? "Looking good" : "Complete profile"} />
           </section>
 
           <section className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,0.9fr)]">
@@ -410,7 +450,7 @@ function App() {
                 <h2 className="text-[14px] font-bold">Recently discovered jobs</h2>
                 <p className="mt-1 text-[11px] text-slate-400">Your latest opportunities, ready to explore</p>
               </div>
-              <button type="button" className="text-[11px] font-semibold text-accent hover:text-blue-800">View all</button>
+              <button type="button" onClick={() => setPage("Jobs")} className="text-[11px] font-semibold text-accent hover:text-blue-800">View all</button>
             </div>
             {recentJobs.length > 0 ? (
               <div className="divide-y divide-slate-100">
@@ -439,10 +479,28 @@ function App() {
             )}
           </section>
 
+          <section className="mt-5 grid gap-5 xl:grid-cols-2">
+            <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
+              <h2 className="text-[14px] font-bold">Jobs by platform</h2>
+              <p className="mt-1 text-[11px] text-slate-400">Where your opportunities were discovered</p>
+              {Object.keys(dashboardQuery.data?.jobs_by_source ?? {}).length ? <div className="mt-4 h-[210px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={Object.entries(dashboardQuery.data?.jobs_by_source ?? {}).map(([platform, total]) => ({ platform, jobs: total }))} margin={{ top: 8, right: 12, left: -20, bottom: 0 }}><CartesianGrid vertical={false} stroke="#edf0f5" /><XAxis dataKey="platform" axisLine={false} tickLine={false} tick={{ fill: "#94a3b8", fontSize: 10 }} /><YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fill: "#94a3b8", fontSize: 10 }} /><Tooltip /><Bar dataKey="jobs" fill="#3569e8" radius={[5, 5, 0, 0]} /></BarChart></ResponsiveContainer></div> : <p className="py-12 text-center text-[11px] text-slate-400">Platform totals will appear after your first search.</p>}
+            </div>
+            <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
+              <h2 className="text-[14px] font-bold">Application pipeline</h2>
+              <p className="mt-1 text-[11px] text-slate-400">Your applications by current status</p>
+              {applicationStatuses.length ? <div className="mt-4 h-[210px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={applicationStatuses} layout="vertical" margin={{ top: 4, right: 12, left: 8, bottom: 0 }}><CartesianGrid horizontal={false} stroke="#edf0f5" /><XAxis type="number" allowDecimals={false} axisLine={false} tickLine={false} tick={{ fill: "#94a3b8", fontSize: 10 }} /><YAxis type="category" dataKey="status" width={90} axisLine={false} tickLine={false} tick={{ fill: "#64748b", fontSize: 10 }} /><Tooltip /><Bar dataKey="applications" fill="#8063dc" radius={[0, 5, 5, 0]} /></BarChart></ResponsiveContainer></div> : <p className="py-12 text-center text-[11px] text-slate-400">Your application pipeline will appear here.</p>}
+            </div>
+          </section>
+
           <p className="mt-6 text-center text-[10px] text-slate-400">
             Your workspace is local to this device. Take it one application at a time.
           </p>
-        </div> : page === "Job search" || page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><div className="rounded-xl border border-blue-100 bg-blue-50/70 p-6"><h1 className="text-[22px] font-bold">{page}</h1><p className="mt-2 text-[12px] text-slate-500">This workspace is ready for the next ApplyPilot phase.</p></div></div> : <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><WorkspacePage page={page as "Profile" | "Q&A bank" | "Resumes" | "Tailoring" | "Search settings" | "Settings" | "Accounts"} /></div>}
+        </div> : page === "Jobs" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><JobsPage onManualApply={() => setPage("Manual Apply")} /></div>
+          : page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><ApplicationsPage /></div>
+          : page === "Manual Apply" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><ManualApplyPage onCreated={() => setPage("Applications")} /></div>
+          : page === "Needs Attention" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><NeedsAttentionPage onReview={setActiveAction} /></div>
+          : page === "Logs" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><LogsPage /></div>
+          : <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><WorkspacePage page={page as "Profile" | "Q&A bank" | "Resumes" | "Tailoring" | "Search settings" | "Settings" | "Accounts"} /></div>}
       </main>
       {activeAction && (
         <PendingActionModal

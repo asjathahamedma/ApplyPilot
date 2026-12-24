@@ -17,11 +17,74 @@
 }
 
 body {
-  min-width: 360px;
+  min-width: 320px;
   margin: 0;
 }
 
 button,
 a {
   -webkit-tap-highlight-color: transparent;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  background-color: #0f1724;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] body {
+  background-color: #0f1724;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .bg-white,
+[data-theme="dark"] [class~="bg-white/90"] {
+  background-color: #171f2d !important;
+}
+
+[data-theme="dark"] [class~="bg-[#f7f9fc]"],
+[data-theme="dark"] [class~="bg-slate-50"],
+[data-theme="dark"] [class~="bg-slate-50/70"] {
+  background-color: #111a28 !important;
+}
+
+[data-theme="dark"] [class*="border-slate-"] {
+  border-color: #2c394b !important;
+}
+
+[data-theme="dark"] [class~="text-ink"],
+[data-theme="dark"] [class~="text-slate-700"],
+[data-theme="dark"] [class~="text-slate-800"],
+[data-theme="dark"] [class~="text-slate-600"] {
+  color: #dbe5f2 !important;
+}
+
+[data-theme="dark"] [class~="text-slate-500"],
+[data-theme="dark"] [class~="text-slate-400"] {
+  color: #9aabc0 !important;
+}
+
+[data-theme="dark"] input,
+[data-theme="dark"] textarea,
+[data-theme="dark"] select {
+  border-color: #34445a;
+  background-color: #111a28;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #8292a8;
+}
+
+[data-theme="dark"] [class~="bg-blue-50"],
+[data-theme="dark"] [class~="bg-emerald-50"],
+[data-theme="dark"] [class~="bg-amber-50"],
+[data-theme="dark"] [class~="bg-rose-50"],
+[data-theme="dark"] [class~="bg-violet-50"] {
+  background-color: #202c3d !important;
+}
+
+[data-theme="dark"] [class~="divide-slate-100"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #2c394b;
 }

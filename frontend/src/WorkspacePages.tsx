@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -12,7 +12,9 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  Upload,
 } from "lucide-react";
 
 import AccountConnections from "./AccountConnections";
@@ -30,6 +32,7 @@ import {
   getJobs,
   getQABank,
   getResumes,
+  getResumeContent,
   getTailoredResumes,
   getSettings,
   getSearchConfigs,
@@ -40,6 +43,10 @@ import {
   saveSearchConfig,
   saveSecret,
   saveSetting,
+  saveResumeContent,
+  parseResume,
+  downloadAllData,
+  deleteAllData,
   setPrimaryResume,
   testSecret,
   tailorJob,
@@ -131,6 +138,8 @@ function QABankPage() {
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const [draft, setDraft] = useState<QAInput>(emptyQA());
   const [error, setError] = useState("");
+  const importInput = useRef<HTMLInputElement>(null);
+  const [importNotice, setImportNotice] = useState("");
   const save = useMutation({
     mutationFn: async () => editing === "new" ? createQA(draft) : saveQA(editing!, draft),
     onSuccess: async () => { setEditing(null); setError(""); await client.invalidateQueries({ queryKey: ["qa-bank"] }); },
@@ -142,8 +151,47 @@ function QABankPage() {
     setEditing(entry?.id ?? "new");
     setError("");
   }
+  async function importFile(file: File) {
+    setImportNotice("");
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      const entries = Array.isArray(parsed)
+        ? parsed
+        : typeof parsed === "object" && parsed !== null && Array.isArray((parsed as { qa_bank?: unknown }).qa_bank)
+          ? (parsed as { qa_bank: unknown[] }).qa_bank
+          : null;
+      if (!entries || entries.length > 500) throw new Error("Choose a Q&A JSON array with no more than 500 entries.");
+      const normalized = entries.map((entry) => {
+        if (typeof entry !== "object" || entry === null) throw new Error("Every Q&A entry must be an object.");
+        const item = entry as Record<string, unknown>;
+        if (typeof item.question !== "string" || !item.question.trim()) throw new Error("Every imported entry needs a question.");
+        const tags = Array.isArray(item.tags) ? item.tags.filter((tag): tag is string => typeof tag === "string") : [];
+        return {
+          question: item.question.trim(),
+          answer: typeof item.answer === "string" ? item.answer : "",
+          category: typeof item.category === "string" ? item.category : "general",
+          tags,
+        };
+      });
+      for (const entry of normalized) await createQA(entry);
+      await client.invalidateQueries({ queryKey: ["qa-bank"] });
+      setImportNotice(`Imported ${normalized.length} answer${normalized.length === 1 ? "" : "s"}.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not import this Q&A file.");
+    }
+  }
+  function exportEntries() {
+    const blob = new Blob([JSON.stringify(query.data ?? [], null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "applypilot-qa-bank.json";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
   return <div className="mx-auto max-w-[1000px]">
-    <PageHeader eyebrow="Your personal library" title="Q&A bank" subtitle="Reuse thoughtful answers to common application questions." action={<button type="button" onClick={() => edit()} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700"><Plus size={14} /> Add answer</button>} />
+    <PageHeader eyebrow="Your personal library" title="Q&A bank" subtitle="Reuse thoughtful answers to common application questions." action={<div className="flex flex-wrap gap-2"><button type="button" onClick={exportEntries} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"><Download size={13} /> Export</button><button type="button" onClick={() => importInput.current?.click()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"><Upload size={13} /> Import</button><input ref={importInput} type="file" accept="application/json,.json" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ""; }} /><button type="button" onClick={() => edit()} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700"><Plus size={14} /> Add answer</button></div>} />
+    {importNotice && <Feedback success={importNotice} />}
     {editing !== null && <Card className="mb-4 border-blue-100">
       <h2 className="text-[13px] font-bold">{editing === "new" ? "Add a question and answer" : "Edit answer"}</h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -165,25 +213,69 @@ function ResumesPage() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["resumes"], queryFn: getResumes });
   const [error, setError] = useState("");
+  const [editingResume, setEditingResume] = useState<number | null>(null);
   const upload = useMutation({ mutationFn: uploadResume, onSuccess: () => { setError(""); void client.invalidateQueries({ queryKey: ["resumes"] }); }, onError: (reason) => setError(reason instanceof Error ? reason.message : "Could not upload the resume.") });
   const primary = useMutation({ mutationFn: setPrimaryResume, onSuccess: () => client.invalidateQueries({ queryKey: ["resumes"] }) });
   const remove = useMutation({ mutationFn: deleteResume, onSuccess: () => client.invalidateQueries({ queryKey: ["resumes"] }) });
   const rename = useMutation({ mutationFn: ({ id, title }: { id: number; title: string }) => renameResume(id, title), onSuccess: () => client.invalidateQueries({ queryKey: ["resumes"] }) });
   return <div className="mx-auto max-w-[1000px]">
-    <PageHeader eyebrow="Your documents" title="Resumes" subtitle="Keep your resume versions in one secure, local place." action={<label className={`inline-flex cursor-pointer items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700 ${upload.isPending ? "opacity-50" : ""}`}><input type="file" accept=".pdf,.doc,.docx,.rtf" className="sr-only" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; if (file) upload.mutate(file); event.target.value = ""; }} />{upload.isPending ? <LoaderCircle size={14} className="animate-spin" /> : <CirclePlus size={14} />} Upload resume</label>} />
+    <PageHeader eyebrow="Your documents" title="Resumes" subtitle="Manage your base resume and review approved tailored versions." action={<label className={`inline-flex cursor-pointer items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700 ${upload.isPending ? "opacity-50" : ""}`}><input type="file" accept=".pdf,.doc,.docx,.rtf" className="sr-only" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; if (file) upload.mutate(file); event.target.value = ""; }} />{upload.isPending ? <LoaderCircle size={14} className="animate-spin" /> : <CirclePlus size={14} />} Upload resume</label>} />
     <Feedback error={error} success={upload.isSuccess ? "Resume uploaded. It is stored on this device." : undefined} />
-    {query.isLoading ? <Loading /> : (query.data ?? []).length ? <div className="mt-4 space-y-3">{query.data?.map((resume) => <ResumeRow key={resume.id} resume={resume} onPrimary={() => primary.mutate(resume.id)} onDelete={() => remove.mutate(resume.id)} onRename={(title) => rename.mutate({ id: resume.id, title })} />)}</div> : <Empty icon={<FileText size={18} />} title="No resumes uploaded yet" detail="Upload a PDF, Word, or RTF resume, up to 20 MB." />}
-    <p className="mt-4 text-[10px] text-slate-400">Resume contents are not parsed or sent anywhere in this setup phase.</p>
+    {query.isLoading ? <Loading /> : (query.data ?? []).length ? <div className="mt-4 space-y-3">{query.data?.map((resume) => <div key={resume.id}><ResumeRow resume={resume} onPrimary={() => primary.mutate(resume.id)} onDelete={() => remove.mutate(resume.id)} onRename={(title) => rename.mutate({ id: resume.id, title })} onEdit={() => setEditingResume(editingResume === resume.id ? null : resume.id)} />{editingResume === resume.id && <ResumeEditor resumeId={resume.id} canParse={resume.mime_type === "application/pdf"} onSaved={() => client.invalidateQueries({ queryKey: ["resumes"] })} />}</div>)}</div> : <Empty icon={<FileText size={18} />} title="No resumes uploaded yet" detail="Upload a PDF, Word, or RTF resume, up to 20 MB." />}
+    <p className="mt-4 text-[10px] text-slate-400">Resume files stay on this device. Parsing is an explicit action and requires a configured AI provider.</p>
   </div>;
 }
 
-function ResumeRow({ resume, onPrimary, onDelete, onRename }: { resume: Resume; onPrimary: () => void; onDelete: () => void; onRename: (title: string) => void }) {
+function ResumeRow({ resume, onPrimary, onDelete, onRename, onEdit }: { resume: Resume; onPrimary: () => void; onDelete: () => void; onRename: (title: string) => void; onEdit: () => void }) {
   const [title, setTitle] = useState(resume.title);
   const [editing, setEditing] = useState(false);
-  return <Card className="p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-4"><div className="flex min-w-0 items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-accent"><FileText size={18} /></span><div className="min-w-0">{editing ? <div className="flex gap-2"><input aria-label="Resume title" className="rounded border border-slate-200 px-2 py-1 text-[12px]" value={title} onChange={(event) => setTitle(event.target.value)} /><button type="button" aria-label="Save resume title" onClick={() => { onRename(title); setEditing(false); }} className="text-emerald-600"><Check size={15} /></button></div> : <p className="truncate text-[12px] font-semibold">{resume.title}</p>}<p className="mt-1 truncate text-[10px] text-slate-400">{resume.original_filename} · Added {new Date(resume.created_at).toLocaleDateString()}</p></div></div><div className="flex items-center gap-2">{resume.is_primary ? <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[9px] font-semibold text-emerald-700">Primary resume</span> : <button type="button" onClick={onPrimary} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Make primary</button>}<IconButton label="Download resume" onClick={() => void downloadResume(resume.id, resume.original_filename)}><Download size={14} /></IconButton><IconButton label="Rename resume" onClick={() => setEditing(true)}><Pencil size={14} /></IconButton><IconButton label="Delete resume" onClick={onDelete}><Trash2 size={14} /></IconButton></div></div></Card>;
+  return <Card className="p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-4"><div className="flex min-w-0 items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-accent"><FileText size={18} /></span><div className="min-w-0">{editing ? <div className="flex gap-2"><input aria-label="Resume title" className="rounded border border-slate-200 px-2 py-1 text-[12px]" value={title} onChange={(event) => setTitle(event.target.value)} /><button type="button" aria-label="Save resume title" onClick={() => { onRename(title); setEditing(false); }} className="text-emerald-600"><Check size={15} /></button></div> : <p className="truncate text-[12px] font-semibold">{resume.title}</p>}<p className="mt-1 truncate text-[10px] text-slate-400">{resume.original_filename} · Added {new Date(resume.created_at).toLocaleDateString()}</p></div></div><div className="flex flex-wrap items-center gap-2">{resume.is_primary ? <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[9px] font-semibold text-emerald-700">Primary resume</span> : <button type="button" onClick={onPrimary} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Make primary</button>}<button type="button" onClick={onEdit} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Base editor</button><IconButton label="Download resume" onClick={() => void downloadResume(resume.id, resume.original_filename)}><Download size={14} /></IconButton><IconButton label="Rename resume" onClick={() => setEditing(true)}><Pencil size={14} /></IconButton><IconButton label="Delete resume" onClick={onDelete}><Trash2 size={14} /></IconButton></div></div></Card>;
 }
 
-const emptySearch: SearchConfigInput = { name: "My job search", enabled: false, platform: "manual", keywords: [], locations: [], job_titles: [], filters: {} };
+function ResumeEditor({ resumeId, canParse, onSaved }: { resumeId: number; canParse: boolean; onSaved: () => void }) {
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: ["resume-content", resumeId], queryFn: () => getResumeContent(resumeId) });
+  const [draft, setDraft] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (query.data) setDraft(JSON.stringify(query.data.parsed_data, null, 2));
+  }, [query.data]);
+  const parse = useMutation({
+    mutationFn: () => parseResume(resumeId),
+    onSuccess: async (result) => {
+      setDraft(JSON.stringify(result.parsed_data, null, 2));
+      setError("");
+      setMessage("Resume parsed. Review the structured data before saving.");
+      await client.invalidateQueries({ queryKey: ["resume-content", resumeId] });
+      setDraft(JSON.stringify(result.parsed_data, null, 2));
+    },
+    onError: (reason) => setError(reason instanceof Error ? reason.message : "Could not parse this resume."),
+  });
+  const save = useMutation({
+    mutationFn: () => {
+      const parsed: unknown = JSON.parse(draft);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("Resume data must be a JSON object.");
+      return saveResumeContent(resumeId, parsed as Record<string, unknown>);
+    },
+    onSuccess: async () => {
+      setError("");
+      setMessage("Base resume content saved.");
+      await client.invalidateQueries({ queryKey: ["resume-content", resumeId] });
+      onSaved();
+    },
+    onError: (reason) => setError(reason instanceof Error ? reason.message : "Could not save the resume content."),
+  });
+  return <Card className="mt-2 border-blue-100 bg-blue-50/30">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-[12px] font-bold">Base resume editor</h3><p className="mt-1 text-[10px] leading-relaxed text-slate-500">{canParse ? "Parse a PDF with your configured AI provider, then edit the structured facts used for tailoring." : "Structured resume data can be edited here; automatic parsing currently supports PDF files."}</p></div><button type="button" disabled={!canParse || parse.isPending} onClick={() => parse.mutate()} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-600 disabled:opacity-50">{parse.isPending ? "Parsing…" : query.data?.parsed_data && Object.keys(query.data.parsed_data).length ? "Re-parse PDF" : "Parse PDF"}</button></div>
+    {query.isLoading ? <Loading /> : <textarea aria-label="Structured resume JSON" className={`${inputClass} mt-3 font-mono text-[10px] leading-relaxed`} rows={16} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Parse a PDF to populate your structured resume." />}
+    {query.data?.content_text && <details className="mt-2"><summary className="cursor-pointer text-[10px] font-semibold text-slate-500">Extracted source text</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-white p-3 text-[9px] leading-relaxed text-slate-500">{query.data.content_text}</pre></details>}
+    {error && <Feedback error={error} />}{message && <Feedback success={message} />}
+    <div className="mt-3 flex justify-end"><button type="button" disabled={save.isPending || !draft.trim()} onClick={() => save.mutate()} className="rounded-lg bg-accent px-3.5 py-2 text-[10px] font-semibold text-white disabled:opacity-50">{save.isPending ? "Saving…" : "Save base resume"}</button></div>
+  </Card>;
+}
+
+const emptySearch: SearchConfigInput = { name: "My job search", enabled: false, platform: "linkedin", keywords: [], locations: [], job_titles: [], filters: {} };
 
 function SearchSettingsPage() {
   const client = useQueryClient();
@@ -204,15 +296,18 @@ function SearchSettingsPage() {
     setSuccess("");
   }
   return <div className="mx-auto max-w-[1000px]">
-    <PageHeader eyebrow="Plan your next move" title="Search settings" subtitle="Choose what you want to find. Searches are saved as drafts for now." action={<button type="button" onClick={() => { setDraft(emptySearch); setEditing(null); }} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700"><Plus size={14} /> New search</button>} />
+    <PageHeader eyebrow="Plan your next move" title="Search settings" subtitle="Choose platforms and filters for searches. Enable a saved search to start it from Jobs." action={<button type="button" onClick={() => { setDraft(emptySearch); setEditing(null); }} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-blue-700"><Plus size={14} /> New search</button>} />
     <Card className="mb-5">
-      <div className="mb-4 flex items-start gap-2.5"><span className="grid h-8 w-8 place-items-center rounded-lg bg-blue-50 text-accent"><Search size={16} /></span><div><h2 className="text-[13px] font-bold">{editing === null ? "Search preferences" : "Edit search preferences"}</h2><p className="mt-1 text-[10px] text-slate-400">Job discovery is not active yet. Your preferences are saved locally.</p></div></div>
+      <div className="mb-4 flex items-start gap-2.5"><span className="grid h-8 w-8 place-items-center rounded-lg bg-blue-50 text-accent"><Search size={16} /></span><div><h2 className="text-[13px] font-bold">{editing === null ? "Search preferences" : "Edit search preferences"}</h2><p className="mt-1 text-[10px] text-slate-400">Run enabled configurations from the Jobs page. Applications always pause for human approval before submission.</p></div></div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Search name" value={draft.name} onChange={(value) => setDraft({ ...draft, name: value })} />
-        <label className={labelClass}>Job platform<select className={inputClass} value={draft.platform} onChange={(event) => setDraft({ ...draft, platform: event.target.value })}><option value="manual">Any platform</option><option value="linkedin">LinkedIn</option><option value="indeed">Indeed</option><option value="glassdoor">Glassdoor</option><option value="company_site">Company career sites</option></select></label>
+        <label className={labelClass}>Job platform<select className={inputClass} value={draft.platform} onChange={(event) => setDraft({ ...draft, platform: event.target.value })}><option value="linkedin">LinkedIn</option><option value="indeed">Indeed</option><option value="glassdoor">Glassdoor</option><option value="reed">Reed</option><option value="topjobs_lk">TopJobs.lk</option><option value="generic">Generic job board</option></select></label>
         <Field label="Keywords (comma separated)" value={draft.keywords.join(", ")} onChange={(value) => setDraft({ ...draft, keywords: splitList(value) })} placeholder="Product designer, UX research" />
         <Field label="Locations (comma separated)" value={draft.locations.join(", ")} onChange={(value) => setDraft({ ...draft, locations: splitList(value) })} placeholder="Remote, New York" />
         <Field label="Job titles (comma separated)" value={draft.job_titles.join(", ")} onChange={(value) => setDraft({ ...draft, job_titles: splitList(value) })} placeholder="Senior designer, UX lead" />
+        {draft.platform === "generic" && <Field label="Generic board search URL" value={String(draft.filters.board_url ?? "")} onChange={(value) => setDraft({ ...draft, filters: { ...draft.filters, board_url: value } })} placeholder="https://jobs.example/search" />}
+        <label className={labelClass}>Job type<select className={inputClass} value={String(draft.filters.job_type ?? "")} onChange={(event) => setDraft({ ...draft, filters: { ...draft.filters, job_type: event.target.value } })}><option value="">Any type</option><option value="full-time">Full time</option><option value="part-time">Part time</option><option value="contract">Contract</option><option value="internship">Internship</option></select></label>
+        <label className={labelClass}>Posted within<select className={inputClass} value={String(draft.filters.date_posted ?? "")} onChange={(event) => setDraft({ ...draft, filters: { ...draft.filters, date_posted: event.target.value } })}><option value="">Any time</option><option value="day">Past day</option><option value="week">Past week</option><option value="month">Past month</option></select></label>
         <label className="flex items-center gap-2 self-center text-[11px] font-medium text-slate-600"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} className="h-4 w-4 rounded border-slate-300 text-accent focus:ring-accent" />Mark as an active preference</label>
       </div>
       <Feedback error={error} success={success} />
@@ -236,9 +331,11 @@ function SettingsPage() {
   const [feedback, setFeedback] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [timeoutDraft, setTimeoutDraft] = useState("300");
+  const [deletePhrase, setDeletePhrase] = useState("");
   const timeoutSetting = settingsQuery.data?.find((setting) => setting.key === "pending_action_timeout_seconds");
   const tailorMode = settingsQuery.data?.find((setting) => setting.key === "tailor_mode")?.value;
   const coverLetterSetting = settingsQuery.data?.find((setting) => setting.key === "generate_cover_letter")?.value;
+  const themeSetting = settingsQuery.data?.find((setting) => setting.key === "theme")?.value;
   useEffect(() => {
     const value = timeoutSetting?.value;
     if (typeof value === "number") setTimeoutDraft(String(value));
@@ -252,6 +349,18 @@ function SettingsPage() {
     onError: (reason) => setFeedback((current) => ({
       ...current,
       pending_action_timeout_seconds: reason instanceof Error ? reason.message : "Could not save the timeout preference.",
+    })),
+  });
+  const clearWorkspace = useMutation({
+    mutationFn: deleteAllData,
+    onSuccess: async () => {
+      setDeletePhrase("");
+      setFeedback((current) => ({ ...current, delete_all: "Workspace data, local resume files, browser sessions, and saved credentials were deleted." }));
+      await client.invalidateQueries();
+    },
+    onError: (reason) => setFeedback((current) => ({
+      ...current,
+      delete_all: reason instanceof Error ? reason.message : "Could not delete workspace data.",
     })),
   });
   const apiProviders = [{ key: "groq", title: "Groq", note: "Primary AI provider" }, { key: "gemini", title: "Google AI", note: "Gemini fallback" }, { key: "openai", title: "OpenAI", note: "Legacy model access key" }, { key: "anthropic", title: "Anthropic", note: "Legacy Claude API key" }];
@@ -280,7 +389,30 @@ function SettingsPage() {
     finally { setBusy(null); }
   }
   return <div className="mx-auto max-w-[1000px]">
-  <PageHeader eyebrow="Keep your workspace safe" title="Settings" subtitle="Manage review timing and credentials stored in your operating system’s credential manager." />
+  <PageHeader eyebrow="Personalize your workspace" title="Settings" subtitle="Manage appearance, data, review timing, and credentials stored in your operating system’s credential manager." />
+  <Card className="mb-4">
+    <div className="mb-2 flex items-center gap-2"><Sparkles size={16} className="text-accent" /><h2 className="text-[13px] font-bold">Appearance</h2></div>
+    <label className="block max-w-sm text-[11px] font-semibold text-slate-600">Color theme
+      <select className={inputClass} value={themeSetting === "dark" ? "dark" : "light"} onChange={async (event) => {
+        try {
+          await saveSetting("theme", event.target.value);
+          await client.invalidateQueries({ queryKey: ["settings"] });
+          setFeedback((current) => ({ ...current, theme: "Theme preference saved." }));
+        } catch (reason) {
+          setFeedback((current) => ({ ...current, theme: reason instanceof Error ? reason.message : "Could not save theme." }));
+        }
+      }}>
+        <option value="light">Light</option><option value="dark">Dark</option>
+      </select>
+    </label>
+    {feedback.theme && <p className="mt-2 text-[10px] text-slate-500">{feedback.theme}</p>}
+  </Card>
+  <Card className="mb-4">
+    <div className="mb-2 flex items-center gap-2"><Download size={16} className="text-accent" /><h2 className="text-[13px] font-bold">Workspace data</h2></div>
+    <p className="mb-4 text-[11px] leading-relaxed text-slate-500">Export jobs, applications, answers, settings, logs, screenshots, and uploaded resume files as a JSON backup. OS credentials and browser sessions are not included in exports.</p>
+    <button type="button" onClick={() => void downloadAllData().then(() => setFeedback((current) => ({ ...current, export_all: "Workspace backup downloaded." }))).catch((reason) => setFeedback((current) => ({ ...current, export_all: reason instanceof Error ? reason.message : "Could not export workspace data." })))} className="rounded-lg border border-slate-200 px-3.5 py-2.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50">Export all data</button>
+    {feedback.export_all && <p role="status" className="mt-2 text-[10px] text-slate-500">{feedback.export_all}</p>}
+  </Card>
     <div className="mb-4 flex items-start gap-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-4"><ShieldCheck size={18} className="mt-0.5 text-emerald-600" /><p className="text-[11px] leading-relaxed text-emerald-800"><strong>Secrets are not stored in the database or files.</strong> ApplyPilot uses the system keyring (Windows Credential Manager on Windows). Without an available secure keyring, credentials cannot be saved.</p></div>
   <Card className="mb-4">
     <div className="mb-2 flex items-center gap-2"><KeyRound size={16} className="text-accent" /><h2 className="text-[13px] font-bold">Pending action timeout</h2></div>
@@ -364,6 +496,15 @@ function SettingsPage() {
       <p className="mb-4 text-[11px] leading-relaxed text-slate-500">Use an app password created in Google Account settings, not your regular account password. Email integration is not active yet.</p>
       <div className="flex flex-wrap gap-2"><input type="password" autoComplete="new-password" className={`${inputClass} mt-0 min-w-[200px] flex-1`} value={values.gmail_app_password ?? ""} onChange={(event) => setValues({ ...values, gmail_app_password: event.target.value })} placeholder={isSaved("gmail_app_password") ? "Password stored securely" : "App password"} /><button type="button" disabled={busy !== null || !values.gmail_app_password?.trim()} onClick={() => void run("gmail_app_password", false)} className="rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-40">Save securely</button>{isSaved("gmail_app_password") && <button type="button" disabled={busy !== null} onClick={() => void remove("gmail_app_password")} className="rounded-lg px-3 py-2 text-[10px] font-semibold text-rose-600 hover:bg-rose-50">Remove</button>}</div>
       {feedback.gmail_app_password && <p className="mt-2 text-[10px] text-slate-500">{feedback.gmail_app_password}</p>}
+    </Card>
+    <Card className="mt-4 border-rose-200">
+      <div className="mb-2 flex items-center gap-2"><Trash2 size={16} className="text-rose-600" /><h2 className="text-[13px] font-bold text-rose-700">Delete all data</h2></div>
+      <p className="mb-3 text-[11px] leading-relaxed text-slate-500">This permanently removes your workspace records, uploaded resumes, generated files, browser sessions, and stored OS credentials. Export a backup first; this action cannot be undone.</p>
+      <div className="flex flex-wrap gap-2">
+        <input aria-label="Type DELETE to confirm" className={`${inputClass} mt-0 min-w-[160px] flex-1`} value={deletePhrase} onChange={(event) => setDeletePhrase(event.target.value)} placeholder='Type "DELETE" to confirm' />
+        <button type="button" disabled={deletePhrase !== "DELETE" || clearWorkspace.isPending} onClick={() => { if (window.confirm("Delete all ApplyPilot workspace data? This cannot be undone.")) clearWorkspace.mutate(); }} className="rounded-lg bg-rose-600 px-3.5 py-2.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40">{clearWorkspace.isPending ? "Deleting…" : "Delete everything"}</button>
+      </div>
+      {feedback.delete_all && <p role="status" className="mt-2 text-[10px] text-slate-500">{feedback.delete_all}</p>}
     </Card>
   </div>;
 }
