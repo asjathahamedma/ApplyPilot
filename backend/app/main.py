@@ -34,6 +34,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
+from starlette.staticfiles import StaticFiles
 
 from backend.app.platforms.searchers import SEARCHERS
 from backend.app.platforms.handlers import HANDLERS, handler_for_job
@@ -148,6 +149,7 @@ def create_app(
     api_token: str | None = None,
     db_engine: Engine | None = None,
     storage_dir: Path | None = None,
+    frontend_dist: Path | None = None,
     browser_profile: Any | None = None,
     searchers: dict[str, Any] | None = None,
     search_scorer: JobScorer | None = None,
@@ -2298,6 +2300,13 @@ def create_app(
             configured=True,
             valid=False,
             message=f"Provider check failed (HTTP {response.status_code}).",
+        )
+
+    if frontend_dist is not None:
+        app.mount(
+            "/",
+            StaticFiles(directory=str(frontend_dist), html=True),
+            name="frontend",
         )
 
     return app

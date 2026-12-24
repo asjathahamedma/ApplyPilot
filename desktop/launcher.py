@@ -96,12 +96,16 @@ def _frontend_url(api_base: str, api_token: str) -> str:
         separator = "&" if "?" in development_url else "?"
         return f"{development_url}{separator}{query}"
 
-    index_file = _bundle_root() / "frontend" / "dist" / "index.html"
+    index_file = _frontend_dist_dir() / "index.html"
     if not index_file.is_file():
         raise FileNotFoundError(
             "Frontend build not found. Run 'npm run build' in frontend/ first."
         )
-    return f"{index_file.as_uri()}?{query}"
+    return f"{api_base}/?{query}"
+
+
+def _frontend_dist_dir() -> Path:
+    return _bundle_root() / "frontend" / "dist"
 
 
 def main() -> int:
@@ -131,7 +135,10 @@ def main() -> int:
         api_token = os.urandom(32).hex()
         server = uvicorn.Server(
             uvicorn.Config(
-                create_app(api_token=api_token),
+                create_app(
+                    api_token=api_token,
+                    frontend_dist=_frontend_dist_dir(),
+                ),
                 host="127.0.0.1",
                 port=port,
                 log_level="warning",

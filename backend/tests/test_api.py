@@ -43,6 +43,26 @@ def test_health_is_available_without_token(client: TestClient):
     assert preflight.headers["access-control-allow-origin"] == "http://localhost:5173"
 
 
+def test_frontend_is_served_from_loopback_api(tmp_path):
+    frontend_dist = tmp_path / "frontend" / "dist"
+    assets = frontend_dist / "assets"
+    assets.mkdir(parents=True)
+    (frontend_dist / "index.html").write_text(
+        '<html><script src="/assets/app.js"></script></html>', encoding="utf-8"
+    )
+    (assets / "app.js").write_text("window.applyPilotLoaded = true;", encoding="utf-8")
+    app = create_app(frontend_dist=frontend_dist, storage_dir=tmp_path / "data")
+
+    with TestClient(app) as test_client:
+        page = test_client.get("/?apiBase=http://127.0.0.1:1234&token=test")
+        script = test_client.get("/assets/app.js")
+
+    assert page.status_code == 200
+    assert "/assets/app.js" in page.text
+    assert script.status_code == 200
+    assert script.text == "window.applyPilotLoaded = true;"
+
+
 def test_profile_and_settings_round_trip(client: TestClient):
     headers = {"X-ApplyPilot-Token": "test-token"}
 
