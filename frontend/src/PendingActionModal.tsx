@@ -10,6 +10,7 @@ const actionLabels: Record<string, string> = {
   captcha_required: "Complete verification",
   challenge_required: "Complete verification",
   confirmation_required: "Confirm this action",
+  email_approval: "Review application email",
   form_review: "Review application details",
   human_review: "Review needed",
   login_required: "Sign in to continue",
@@ -77,13 +78,34 @@ export default function PendingActionModal({
     (typeof action.details.ai_suggestion === "string"
       ? action.details.ai_suggestion
       : null);
+  const emailDraft =
+    action.action_type === "email_approval" &&
+    action.details.email_draft &&
+    typeof action.details.email_draft === "object"
+      ? action.details.email_draft as {
+          recipient?: string;
+          subject?: string;
+          body?: string;
+          resume_filename?: string;
+        }
+      : null;
   const question =
-    typeof action.details.question === "string" ? action.details.question : "Your answer";
+    action.action_type === "email_approval"
+      ? "Approval confirmation"
+      : typeof action.details.question === "string" ? action.details.question : "Your answer";
   const requiresAnswer =
+    action.action_type === "email_approval" ||
     action.action_type === "answer_question" ||
     action.action_type === "answer_required" ||
     typeof action.details.question === "string" ||
     typeof action.details.field_label === "string";
+  const approvalText = answer.trim().toLocaleLowerCase();
+  const validEmailApproval = ["send", "approve", "yes", "send email"].includes(approvalText);
+  const answerDisabled =
+    busy ||
+    (action.action_type === "email_approval"
+      ? !validEmailApproval
+      : requiresAnswer && !answer.trim());
   const label =
     actionLabels[action.action_type] ?? action.action_type.replaceAll("_", " ");
 
@@ -123,6 +145,18 @@ export default function PendingActionModal({
           {typeof action.details.field_label === "string" && (
             <p className="text-[12px] font-semibold text-slate-700">{action.details.field_label}</p>
           )}
+          {emailDraft && (
+            <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-[12px]">
+              <p><span className="font-semibold text-slate-500">To:</span> {emailDraft.recipient}</p>
+              <p><span className="font-semibold text-slate-500">Subject:</span> {emailDraft.subject}</p>
+              {emailDraft.resume_filename && (
+                <p><span className="font-semibold text-slate-500">Attachment:</span> {emailDraft.resume_filename}</p>
+              )}
+              <p className="whitespace-pre-wrap border-t border-slate-200 pt-2 leading-relaxed text-slate-700">
+                {emailDraft.body}
+              </p>
+            </section>
+          )}
           {screenshot && (
             <figure className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
               <img
@@ -135,7 +169,7 @@ export default function PendingActionModal({
               </figcaption>
             </figure>
           )}
-          {suggestion && (
+          {suggestion && !emailDraft && (
             <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3.5">
               <div className="mb-2 flex items-center gap-2 text-[11px] font-bold text-blue-800">
                 <Lightbulb size={14} /> AI suggestion · review before using
@@ -152,13 +186,17 @@ export default function PendingActionModal({
             </div>
           )}
           <label className="block text-[11px] font-semibold text-slate-700" htmlFor="pending-action-answer">
-            {question || "Your answer"}
+            {action.action_type === "email_approval"
+              ? "Type SEND to authorize this email"
+              : question || "Your answer"}
             <textarea
               id="pending-action-answer"
               className="mt-2 min-h-24 w-full resize-y rounded-lg border border-slate-200 px-3 py-2.5 text-[12px] font-normal outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
               value={answer}
               onChange={(event) => setAnswer(event.target.value)}
-              placeholder="Enter your answer or notes"
+              placeholder={action.action_type === "email_approval"
+                ? "Type SEND to approve Gmail delivery"
+                : "Enter your answer or notes"}
             />
           </label>
           {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-[11px] text-rose-700">{error}</p>}
@@ -195,11 +233,11 @@ export default function PendingActionModal({
             </button>
             <button
               type="button"
-              disabled={busy || (requiresAnswer && !answer.trim())}
+              disabled={answerDisabled}
               onClick={() => resolve("answer")}
               className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
             >
-              <Check size={14} /> Answer
+              <Check size={14} /> {action.action_type === "email_approval" ? "Send email" : "Answer"}
             </button>
           </div>
         </footer>

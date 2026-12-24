@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.platforms.searchers import SEARCHERS
+from backend.app.platforms.handlers import HANDLERS, handler_for_job
 from backend.app.services.search_orchestrator import SearchOrchestrator
 from backend.app.services.search_scoring import JobScorer
 from backend.app.db.base import Base
@@ -61,7 +62,6 @@ from backend.app.services.resume import extract_resume_text, validate_no_fabrica
 from backend.app.services.resume_ai import ResumeAIConverter
 from backend.app.services.pdf_renderer import render_resume_pdf
 from backend.app.services.cover_letter import create_cover_letter_placeholder
-from backend.app.services.form_engine import apply_human_answer, run_form_step
 from backend.app.services.login_check import (
     ACCOUNT_PLATFORMS,
     create_login_required_action,
@@ -136,6 +136,7 @@ def create_app(
     browser_profile: Any | None = None,
     searchers: dict[str, Any] | None = None,
     search_scorer: JobScorer | None = None,
+    application_handlers: dict[str, Any] | None = None,
 ) -> FastAPI:
     app_engine = db_engine or default_engine
     data_dir = (storage_dir or settings.app_data_dir).resolve()
@@ -186,6 +187,7 @@ def create_app(
     app.state.search_executor = search_executor
     app.state.search_shutdown = threading.Event()
     app.state.searchers = searchers or SEARCHERS
+    app.state.application_handlers = application_handlers or HANDLERS
     app.state.search_scorer = search_scorer
     app.state.pending_action_sockets = set()
 
@@ -431,8 +433,12 @@ def create_app(
         db.commit()
 
         def fill(db_session: Session, current: Application, page: Any) -> dict[str, Any]:
-            return run_form_step(
-                db_session, current, page,
+            job = db_session.get(Job, current.job_id) if current.job_id else None
+            handler = handler_for_job(job, request.app.state.application_handlers)
+            return handler.apply(
+                db_session,
+                current,
+                page,
                 request.app.state.data_dir / "application-screenshots",
                 _form_ai_provider(),
             )
@@ -481,7 +487,7 @@ def create_app(
             raise HTTPException(status_code=409, detail="Resolve the pending action before resuming")
         response = (action.details or {}).get("response", {})
         decision = response.get("decision")
-        if decision == "stop":
+        if decision in {"stop", "timeout"} or action.status == "timed_out":
             application.form_state = {**state, "status": "stopped"}
             application.status = "stopped"
             db.commit()
@@ -494,8 +500,14 @@ def create_app(
             current_action = db_session.get(PendingAction, action_id)
             if current_action is None:
                 raise ValueError("Form review action not found")
-            return apply_human_answer(
-                db_session, current, page, current_action, answer,
+            job = db_session.get(Job, current.job_id) if current.job_id else None
+            handler = handler_for_job(job, request.app.state.application_handlers)
+            return handler.resume(
+                db_session,
+                current,
+                page,
+                current_action,
+                answer,
                 request.app.state.data_dir / "application-screenshots",
                 _form_ai_provider(),
             )

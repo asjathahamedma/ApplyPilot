@@ -7,4 +7,13 @@ SELECTORS = {
     "card_description": "[data-testid*='description'], [class*='description']",
     "description": "[data-testid*='description'], [class*='description'], main",
     "next": "a[rel='next'], button[aria-label*='next' i], a[aria-label*='next' i]",
+    "login": "form[action*='login' i], input[type='password']",
+    "authenticated": "[data-testid*='account' i], a[href*='logout' i]",
+    "captcha": "iframe[src*='captcha'], [data-sitekey], [id*='captcha' i]",
+    "verification": "[class*='verification' i], [data-testid*='challenge' i]",
+    "apply_button": "a[href*='apply' i], button[aria-label*='apply' i], button[class*='apply' i]",
+    "detail_title": "h1",
+    "detail_company": "[data-testid*='company'], [class*='company']",
+    "detail_location": "[data-testid*='location'], [class*='location']",
+    "application_email": "a[href^='mailto:']",
 }

@@ -7,4 +7,13 @@ SELECTORS = {
     "card_description": ".description, .summary",
     "description": ".vacancy-description, #vacancyDetails, .job-description",
     "next": "a[rel='next'], a[aria-label='Next'], .pagination a.next",
+    "login": "form[action*='login'], input[type='password']",
+    "authenticated": "a[href*='profile'], a[href*='logout']",
+    "captcha": "iframe[src*='captcha'], [data-sitekey], [id*='captcha' i]",
+    "verification": "[class*='verification' i], [id*='verify' i]",
+    "apply_button": "a[href*='apply']",
+    "detail_title": "h1, h2",
+    "detail_company": ".company, .employer",
+    "detail_location": ".location, .district",
+    "application_email": "a[href^='mailto:'], a[href*='@']",
 }

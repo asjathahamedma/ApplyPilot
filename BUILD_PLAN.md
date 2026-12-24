@@ -9,7 +9,7 @@
 | 5. Pending actions | complete | Pending-action CRUD/resolve API, authenticated WebSocket events, safe job pause, human-review modal and notifications |
 | 6. Search and scoring | complete | Platform search orchestration, dedupe, scoring, queue and dashboard APIs |
 | 7. Generic forms | complete | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
-| 8. Platform handlers | pending | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
+| 8. Platform handlers | complete | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
 | 9. Resume tailoring | pending | Tailoring, no-fabrication validation, cover letters |
 | 10. Dashboard | pending | All dashboard pages, themes, charts, logs and exports |
 | 11. Packaging | pending | PyInstaller, Inno Setup, CI and GitHub Releases |
@@ -23,7 +23,7 @@
 - [x] Commit Phase 5
 - [x] Commit Phase 6
 - [x] Commit Phase 7
-- [ ] Commit Phase 8
+- [x] Commit Phase 8
 - [ ] Commit Phase 9
 - [ ] Commit Phase 10
 - [ ] Commit Phase 11
@@ -134,3 +134,23 @@
   snapshots with a schema migration, and fixture-based scanner/pause/resume
   coverage. Generic handling only; platform-specific application handlers are
   deferred to Phase 8.
+
+## Phase 8 delivery
+
+- Added a shared handler interface for login checks, searches, detail-page reads,
+  and application flows, with site-specific implementations for LinkedIn,
+  Indeed, Glassdoor, Reed, TopJobs.lk, Greenhouse, Lever, Workday, Ashby,
+  SmartRecruiters, and a generic fallback. ATS handlers are also selected by
+  job URL host when a result was collected as a generic listing.
+- Added dedicated selectors for each handler. Apply entry points lead into the
+  Phase 7 form workflow, which still pauses for sensitive or uncertain answers
+  and requires explicit approval before final form submission. Login and
+  verification challenges stop automation and create pending actions; search
+  verification pauses the search run and creates a review action.
+- Added TopJobs.lk application-email drafting. Gmail SMTP sends only after a
+  pending-action approval, except when the `auto_pilot` setting is explicitly
+  enabled. The review modal displays the recipient, subject, body, and resume
+  attachment and requires an explicit SEND approval. The Gmail app password
+  remains in the OS credential store.
+- Added focused handler, verification-pause, TopJobs approval/auto-pilot, and
+  ATS routing tests. Resume tailoring remains Phase 9.

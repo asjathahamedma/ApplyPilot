@@ -7,4 +7,13 @@ SELECTORS = {
     "card_description": ".job-snippet, [data-testid='jobsnippet']",
     "description": "#jobDescriptionText, [data-testid='jobDescriptionText']",
     "next": "a[data-testid='pagination-page-next'], a[aria-label='Next Page']",
+    "login": "form[action*='auth'], input[name='__email']",
+    "authenticated": "[data-testid='my-jobs'], [data-testid='AccountMenu']",
+    "captcha": "iframe[src*='captcha'], [data-sitekey], [id*='captcha' i]",
+    "verification": "[data-testid*='challenge' i], [class*='verification' i]",
+    "apply_button": "#indeedApplyButton, button[data-testid*='apply' i], a[data-testid*='apply' i]",
+    "detail_title": "h1",
+    "detail_company": "[data-testid='inlineHeader-companyName'], [data-company-name]",
+    "detail_location": "[data-testid='inlineHeader-companyLocation']",
+    "application_email": "a[href^='mailto:']",
 }

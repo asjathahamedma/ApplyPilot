@@ -10,9 +10,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.app.models import Job, Profile, SearchConfig, SearchRun
-from backend.app.platforms.searchers import BoardSearcher, JobCandidate
+from backend.app.models import Job, PendingAction, Profile, SearchConfig, SearchRun
+from backend.app.platforms.searchers import (
+    BoardSearcher,
+    JobCandidate,
+    SearchVerificationRequiredError,
+)
 from backend.app.services.search_scoring import JobScorer, dedupe_key
+from backend.app.services.pending_actions import create_pending_action
 
 
 def _bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:
@@ -138,6 +143,34 @@ class SearchOrchestrator:
                 if run:
                     run.status = "stopped" if run.control == "stop" else "completed"
                     run.finished_at = datetime.now(timezone.utc)
+                    db.commit()
+        except SearchVerificationRequiredError as exc:
+            with self.session_factory() as db:
+                run = db.get(SearchRun, run_id)
+                if run:
+                    run.status = "paused"
+                    run.control = "pause"
+                    run.error = str(exc)[:2000]
+                    existing = db.scalar(
+                        select(PendingAction.id)
+                        .where(
+                            PendingAction.status == "pending",
+                            PendingAction.action_type == "verification_required",
+                            PendingAction.details["search_run_id"].as_integer() == run_id,
+                        )
+                        .limit(1)
+                    )
+                    if existing is None:
+                        create_pending_action(
+                            db,
+                            action_type="verification_required",
+                            title=f"Complete verification for {exc.platform}",
+                            message=(
+                                "A verification challenge interrupted job search. Complete it "
+                                "manually in the browser, then resume the search run."
+                            ),
+                            details={"platform": exc.platform, "search_run_id": run_id},
+                        )
                     db.commit()
         except Exception as exc:
             with self.session_factory() as db:

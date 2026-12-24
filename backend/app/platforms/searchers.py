@@ -10,6 +10,12 @@ class SearchConfigurationError(ValueError):
     pass
 
 
+class SearchVerificationRequiredError(RuntimeError):
+    def __init__(self, platform: str):
+        self.platform = platform
+        super().__init__(f"Complete the {platform} verification manually before searching.")
+
+
 @dataclass(frozen=True)
 class JobCandidate:
     source: str
@@ -159,6 +165,8 @@ class BoardSearcher:
                 if not page_already_loaded:
                     page.goto(url, wait_until="domcontentloaded", timeout=45_000)
                 page_already_loaded = False
+                if self._verification_required(page):
+                    raise SearchVerificationRequiredError(self.platform)
                 page_url = str(getattr(page, "url", url))
                 cards = page.locator(self.selectors["cards"])
                 try:
@@ -243,6 +251,33 @@ class BoardSearcher:
             except Exception:
                 continue
         return "", False
+
+    def _verification_required(self, page: Any) -> bool:
+        selectors = [
+            "iframe[src*='captcha']",
+            "iframe[title*='captcha' i]",
+            "[id*='captcha' i]",
+            "[class*='captcha' i]",
+            "[data-sitekey]",
+            "[data-testid*='challenge' i]",
+            "[class*='verification' i]",
+        ]
+        for key in ("captcha", "verification"):
+            value = self.selectors.get(key, "")
+            selectors.extend(
+                item.strip()
+                for item in str(value).split(",")
+                if item.strip()
+            )
+        for selector in selectors:
+            try:
+                locator = page.locator(selector).first
+                if locator.count() and locator.is_visible():
+                    return True
+            except Exception:
+                continue
+        current_url = str(getattr(page, "url", "")).casefold()
+        return any(marker in current_url for marker in ("/captcha", "/challenge", "/checkpoint"))
 
 
 class LinkedInSearcher(BoardSearcher):
