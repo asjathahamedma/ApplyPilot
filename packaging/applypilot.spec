@@ -10,7 +10,7 @@ from PyInstaller.utils.hooks import (
 )
 
 
-ROOT = Path(SPECPATH).resolve().parent.parent
+ROOT = Path(SPECPATH).resolve().parent
 FRONTEND_DIST = ROOT / "frontend" / "dist"
 if not (FRONTEND_DIST / "index.html").is_file():
     raise SystemExit("Build frontend/ before packaging ApplyPilot.")
