@@ -1,7 +1,9 @@
 import asyncio
 import mimetypes
 import secrets
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,8 +30,11 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.platforms.searchers import SEARCHERS
+from backend.app.services.search_orchestrator import SearchOrchestrator
+from backend.app.services.search_scoring import JobScorer
 from backend.app.db.base import Base
-from backend.app.db.session import engine as default_engine, get_db, make_engine
+from backend.app.db.session import engine as default_engine, get_db
 from backend.app.config import settings
 from backend.app.models import (
     Application,
@@ -39,6 +44,7 @@ from backend.app.models import (
     QABank,
     Resume,
     SearchConfig,
+    SearchRun,
     Setting,
 )
 from backend.app.services.pending_actions import (
@@ -81,6 +87,9 @@ from backend.app.schemas.api import (
     SettingRead,
     SettingUpdate,
     StatusRead,
+    SearchRunCreate,
+    SearchRunRead,
+    DashboardRead,
 )
 from backend.app.schemas.resume import (
     CoverLetterDraft,
@@ -120,9 +129,12 @@ def create_app(
     db_engine: Engine | None = None,
     storage_dir: Path | None = None,
     browser_profile: Any | None = None,
+    searchers: dict[str, Any] | None = None,
+    search_scorer: JobScorer | None = None,
 ) -> FastAPI:
     app_engine = db_engine or default_engine
     data_dir = (storage_dir or settings.app_data_dir).resolve()
+    search_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="applypilot-search")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -131,6 +143,26 @@ def create_app(
         try:
             yield
         finally:
+            app.state.search_shutdown.set()
+            try:
+                with Session(app_engine, autoflush=False, expire_on_commit=False) as db:
+                    active_runs = list(
+                        db.scalars(
+                            select(SearchRun).where(
+                                SearchRun.status.in_(("queued", "running", "paused"))
+                            )
+                        )
+                    )
+                    now = datetime.now(timezone.utc)
+                    for run in active_runs:
+                        run.control = "stop"
+                        if run.status == "queued":
+                            run.status = "stopped"
+                            run.finished_at = now
+                    db.commit()
+            except Exception:
+                pass
+            search_executor.shutdown(wait=True, cancel_futures=False)
             profile = _app.state.browser_profile
             if profile is not None:
                 profile.close()
@@ -145,6 +177,11 @@ def create_app(
     app.state.database_engine = app_engine
     app.state.data_dir = data_dir
     app.state.browser_profile = browser_profile
+    app.state.browser_profile_lock = threading.Lock()
+    app.state.search_executor = search_executor
+    app.state.search_shutdown = threading.Event()
+    app.state.searchers = searchers or SEARCHERS
+    app.state.search_scorer = search_scorer
     app.state.pending_action_sockets = set()
 
     def session_override():
@@ -226,13 +263,208 @@ def create_app(
             pending_actions=pending,
         )
 
+    @app.get(
+        "/dashboard",
+        response_model=DashboardRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def dashboard_summary(db: Annotated[Session, Depends(get_db)]) -> DashboardRead:
+        status_rows = db.execute(
+            select(Job.status, func.count()).group_by(Job.status)
+        ).all()
+        source_rows = db.execute(
+            select(Job.source, func.count()).group_by(Job.source)
+        ).all()
+        active_runs = db.scalar(
+            select(func.count())
+            .select_from(SearchRun)
+            .where(SearchRun.status.in_(("queued", "running", "paused")))
+        ) or 0
+        latest_runs = list(
+            db.scalars(select(SearchRun).order_by(SearchRun.created_at.desc()).limit(10))
+        )
+        average = db.scalar(select(func.avg(Job.match_score)))
+        return DashboardRead(
+            total_jobs=sum(count for _, count in status_rows),
+            jobs_by_status={str(name): int(count) for name, count in status_rows},
+            jobs_by_source={str(name): int(count) for name, count in source_rows},
+            average_match_score=round(float(average), 1) if average is not None else None,
+            active_search_runs=int(active_runs),
+            latest_search_runs=latest_runs,
+        )
+
     @app.get("/jobs", response_model=list[JobRead], dependencies=[Depends(_check_api_token)])
     def list_jobs(
         db: Annotated[Session, Depends(get_db)],
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
+        job_status: Annotated[str | None, Query(alias="status", max_length=50)] = None,
+        source: Annotated[str | None, Query(max_length=100)] = None,
     ) -> list[Job]:
-        return list(db.scalars(select(Job).order_by(Job.created_at.desc()).limit(limit).offset(offset)))
+        query = select(Job)
+        if job_status:
+            query = query.where(Job.status == job_status)
+        if source:
+            query = query.where(Job.source == source)
+        query = query.order_by(Job.created_at.desc()).limit(limit).offset(offset)
+        return list(db.scalars(query))
+
+    @app.post(
+        "/search-runs",
+        response_model=SearchRunRead,
+        status_code=status.HTTP_202_ACCEPTED,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def start_search_run(
+        payload: SearchRunCreate,
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> SearchRun:
+        saved_config = None
+        if payload.search_config_id is not None:
+            saved_config = db.get(SearchConfig, payload.search_config_id)
+            if saved_config is None:
+                raise HTTPException(status_code=404, detail="Search configuration not found")
+            if payload.config is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Use either search_config_id or inline config, not both.",
+                )
+        config = (
+            payload.config.model_dump()
+            if payload.config is not None
+            else SearchOrchestrator._config_dict(saved_config)
+        )
+        platforms = list(
+            dict.fromkeys(
+                payload.platforms
+                or ([payload.platform] if payload.platform else [config.get("platform", "manual")])
+            )
+        )
+        available = request.app.state.searchers
+        unsupported = [platform for platform in platforms if platform not in available]
+        if unsupported:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unsupported search platform: {unsupported[0]}",
+            )
+        if payload.search_config_id is None and payload.config is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Provide a saved search_config_id or an inline config.",
+            )
+        try:
+            for platform in platforms:
+                available[platform].build_search_url(
+                    {**config, "filters": config.get("filters") or {}}
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        run = SearchRun(
+            search_config_id=payload.search_config_id,
+            platforms=platforms,
+            status="queued",
+            control="run",
+            settings={
+                "config": config if payload.search_config_id is None else {},
+                "minimum_score": payload.minimum_score,
+                "max_pages": payload.max_pages,
+            },
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+
+        def execute_search() -> None:
+            browser = request.app.state.browser_profile
+            if browser is None:
+                with request.app.state.browser_profile_lock:
+                    browser = request.app.state.browser_profile
+                    if browser is None:
+                        from desktop.browser_profile import PersistentBrowserProfile
+
+                        browser = PersistentBrowserProfile(
+                            request.app.state.data_dir / "browser-profile"
+                        )
+                        request.app.state.browser_profile = browser
+            providers = []
+            if request.app.state.search_scorer is None:
+                try:
+                    groq_key = read_secret("groq")
+                    gemini_key = read_secret("gemini") or read_secret("google")
+                    if groq_key:
+                        providers.append(GroqProvider(groq_key))
+                    if gemini_key:
+                        providers.append(GeminiProvider(gemini_key))
+                except Exception:
+                    providers = []
+                scorer = JobScorer(AIProviderChain(providers) if providers else None)
+            else:
+                scorer = request.app.state.search_scorer
+            orchestrator = SearchOrchestrator(
+                lambda: Session(app_engine, autoflush=False, expire_on_commit=False),
+                browser,
+                request.app.state.searchers,
+                scorer=scorer,
+                stop_event=request.app.state.search_shutdown,
+            )
+            orchestrator.run(run.id)
+
+        app.state.search_executor.submit(execute_search)
+        return run
+
+    @app.get(
+        "/search-runs",
+        response_model=list[SearchRunRead],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_search_runs(
+        db: Annotated[Session, Depends(get_db)],
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    ) -> list[SearchRun]:
+        return list(
+            db.scalars(select(SearchRun).order_by(SearchRun.created_at.desc()).limit(limit))
+        )
+
+    @app.get(
+        "/search-runs/{run_id}",
+        response_model=SearchRunRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def get_search_run(run_id: int, db: Annotated[Session, Depends(get_db)]) -> SearchRun:
+        run = db.get(SearchRun, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Search run not found")
+        return run
+
+    @app.post(
+        "/search-runs/{run_id}/{action}",
+        response_model=SearchRunRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def control_search_run(
+        run_id: int,
+        action: str,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> SearchRun:
+        run = db.get(SearchRun, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Search run not found")
+        if action not in {"pause", "resume", "stop"}:
+            raise HTTPException(status_code=404, detail="Unknown search control")
+        if run.status not in {"queued", "running", "paused"}:
+            raise HTTPException(status_code=409, detail="Search run is no longer active")
+        run.control = {"pause": "pause", "resume": "run", "stop": "stop"}[action]
+        if action == "pause":
+            run.status = "paused"
+        elif action == "resume":
+            run.status = "running"
+        elif run.status == "queued":
+            run.status = "stopped"
+            run.finished_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(run)
+        return run
 
     @app.get(
         "/pending-actions",

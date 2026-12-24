@@ -96,6 +96,19 @@ class PersistentBrowserProfile:
 
         return self._run(check_page)
 
+    def run_search(
+        self,
+        searcher: Any,
+        config: dict[str, Any],
+        may_continue: Callable[[], bool],
+        page_limit: int,
+    ) -> Any:
+        return self._run(
+            lambda: searcher.search(
+                self._get_context(), config, may_continue, page_limit=page_limit
+            )
+        )
+
     def close(self) -> None:
         if self._closed:
             return

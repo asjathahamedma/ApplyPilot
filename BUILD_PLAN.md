@@ -7,7 +7,7 @@
 | 3. AI and resume parsing | complete | Provider abstraction, strict JSON, PDF parsing, tailoring-ready resume JSON |
 | 4. Browser and accounts | complete | Dedicated persistent Chrome profile with Edge fallback, manual account sign-in/status, login detection |
 | 5. Pending actions | complete | Pending-action CRUD/resolve API, authenticated WebSocket events, safe job pause, human-review modal and notifications |
-| 6. Search and scoring | pending | Platform search orchestration, dedupe, scoring, queue |
+| 6. Search and scoring | complete | Platform search orchestration, dedupe, scoring, queue and dashboard APIs |
 | 7. Generic forms | pending | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
 | 8. Platform handlers | pending | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
 | 9. Resume tailoring | pending | Tailoring, no-fabrication validation, cover letters |
@@ -21,7 +21,7 @@
 - [x] Commit Phase 3
 - [x] Commit Phase 4
 - [x] Commit Phase 5
-- [ ] Commit Phase 6
+- [x] Commit Phase 6
 - [ ] Commit Phase 7
 - [ ] Commit Phase 8
 - [ ] Commit Phase 9
@@ -100,3 +100,22 @@
   answer editing, a configurable timeout, and success/error toast notifications.
 - Added focused backend flow/API/WebSocket coverage. Job search and platform
   automation handlers remain future-phase work.
+
+## Phase 6 delivery
+
+- Added a background search orchestrator and concrete read-only searchers for
+  LinkedIn, Indeed, Glassdoor, Reed, TopJobs.lk, and configurable generic boards.
+  Platform selectors live in each platform's `selectors.py`; pagination follows
+  all available result pages (up to the configurable safety limit) and job
+  detail pages are read for full descriptions when available.
+- Added normalized title/company/location deduplication and 0–100 scoring with
+  hard exclusion/location rules plus optional Groq/Gemini AI scoring. Results
+  persist as `found`, `scored`, `skipped`, `queued`, or `manual`; only jobs
+  meeting the configured threshold enter the queued status.
+- Added persistent search runs with start, pause, resume, and stop controls,
+  progress counters, search history, source/status aggregates, average score,
+  and dashboard APIs. The dashboard API clients are exposed in the frontend
+  API module; dashboard page work remains in Phase 10.
+- Added the `search_runs` migration and focused search/scoring/orchestration
+  coverage. Searching reads public listings only; sign-in and verification
+  challenges remain manual.

@@ -117,6 +117,44 @@ class JobRead(BaseModel):
     match_score: float | None
     posted_at: datetime | None
     created_at: datetime
+    details: dict[str, Any]
+
+
+class SearchRunCreate(BaseModel):
+    search_config_id: int | None = Field(default=None, ge=1)
+    platform: str | None = Field(default=None, min_length=1, max_length=100)
+    platforms: list[str] = Field(default_factory=list, max_length=6)
+    config: SearchConfigPayload | None = None
+    minimum_score: int | None = Field(default=None, ge=0, le=100)
+    max_pages: int | None = Field(default=None, ge=1, le=1000)
+
+
+class SearchRunRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    search_config_id: int | None
+    platforms: list[str]
+    status: str
+    control: str
+    settings: dict[str, Any]
+    found_count: int
+    queued_count: int
+    skipped_count: int
+    duplicate_count: int
+    error: str
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class DashboardRead(BaseModel):
+    total_jobs: int
+    jobs_by_status: dict[str, int]
+    jobs_by_source: dict[str, int]
+    average_match_score: float | None
+    active_search_runs: int
+    latest_search_runs: list[SearchRunRead]
 
 
 class PendingActionRead(BaseModel):

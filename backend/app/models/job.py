@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Float, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, Float, Index, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.db.base import Base
@@ -9,10 +9,14 @@ from backend.app.db.base import Base
 
 class Job(Base):
     __tablename__ = "jobs"
-    __table_args__ = (UniqueConstraint("source", "external_id", name="uq_jobs_source_external_id"),)
+    __table_args__ = (
+        UniqueConstraint("source", "external_id", name="uq_jobs_source_external_id"),
+        Index("uq_jobs_normalized_dedupe", "dedupe_key", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     external_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(1200), nullable=True)
     source: Mapped[str] = mapped_column(String(100), default="manual")
     title: Mapped[str] = mapped_column(String(300), default="")
     company: Mapped[str] = mapped_column(String(300), default="")

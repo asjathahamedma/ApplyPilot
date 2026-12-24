@@ -81,6 +81,30 @@ export type SearchConfig = {
   updated_at: string;
 };
 export type SearchConfigInput = Omit<SearchConfig, "id" | "created_at" | "updated_at">;
+export type SearchRun = {
+  id: number;
+  search_config_id: number | null;
+  platforms: string[];
+  status: "queued" | "running" | "paused" | "completed" | "stopped" | "failed";
+  control: "run" | "pause" | "stop";
+  settings: Record<string, unknown>;
+  found_count: number;
+  queued_count: number;
+  skipped_count: number;
+  duplicate_count: number;
+  error: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+export type DashboardSummary = {
+  total_jobs: number;
+  jobs_by_status: Record<string, number>;
+  jobs_by_source: Record<string, number>;
+  average_match_score: number | null;
+  active_search_runs: number;
+  latest_search_runs: SearchRun[];
+};
 export type SecretStatus = { name: string; configured: boolean };
 export type SecretTestResult = { configured: boolean; valid: boolean; message: string };
 export type Account = {
@@ -199,6 +223,26 @@ export const saveSearchConfig = (id: number, config: SearchConfigInput) =>
   request<SearchConfig>(`/search-configs/${id}`, { method: "PUT", body: JSON.stringify(config) });
 export const deleteSearchConfig = (id: number) =>
   request<void>(`/search-configs/${id}`, { method: "DELETE" });
+export const getDashboardSummary = () => request<DashboardSummary>("/dashboard");
+export const getSearchRuns = (limit = 20) =>
+  request<SearchRun[]>(`/search-runs?limit=${limit}`);
+export const startSearchRun = (input: {
+  search_config_id?: number;
+  platform?: string;
+  platforms?: string[];
+  config?: SearchConfigInput;
+  minimum_score?: number;
+  max_pages?: number;
+}) =>
+  request<SearchRun>("/search-runs", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+export const controlSearchRun = (
+  id: number,
+  action: "pause" | "resume" | "stop",
+) =>
+  request<SearchRun>(`/search-runs/${id}/${action}`, { method: "POST" });
 export const getSecretStatuses = () => request<SecretStatus[]>("/secrets");
 export const saveSecret = (name: string, value: string) =>
   request<SecretStatus>(`/secrets/${name}`, { method: "PUT", body: JSON.stringify({ value }) });

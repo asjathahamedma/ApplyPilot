@@ -6,6 +6,7 @@ from backend.app.models.qa_bank import QABank
 from backend.app.models.resume import Resume
 from backend.app.models.run_log import RunLog
 from backend.app.models.search_config import SearchConfig
+from backend.app.models.search_run import SearchRun
 from backend.app.models.setting import Setting
 from backend.app.models.tailored_resume import TailoredResume
 
@@ -19,6 +20,7 @@ __all__ = [
     "Resume",
     "RunLog",
     "SearchConfig",
+    "SearchRun",
     "Setting",
     "TailoredResume",
 ]
