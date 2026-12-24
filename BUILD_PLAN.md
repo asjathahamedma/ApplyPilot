@@ -8,7 +8,7 @@
 | 4. Browser and accounts | complete | Dedicated persistent Chrome profile with Edge fallback, manual account sign-in/status, login detection |
 | 5. Pending actions | complete | Pending-action CRUD/resolve API, authenticated WebSocket events, safe job pause, human-review modal and notifications |
 | 6. Search and scoring | complete | Platform search orchestration, dedupe, scoring, queue and dashboard APIs |
-| 7. Generic forms | pending | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
+| 7. Generic forms | complete | Label-driven form scanner, Q&A pipeline, screenshots and snapshots |
 | 8. Platform handlers | pending | LinkedIn, Indeed, ATS, Glassdoor, Reed, TopJobs.lk and email flow |
 | 9. Resume tailoring | pending | Tailoring, no-fabrication validation, cover letters |
 | 10. Dashboard | pending | All dashboard pages, themes, charts, logs and exports |
@@ -22,7 +22,7 @@
 - [x] Commit Phase 4
 - [x] Commit Phase 5
 - [x] Commit Phase 6
-- [ ] Commit Phase 7
+- [x] Commit Phase 7
 - [ ] Commit Phase 8
 - [ ] Commit Phase 9
 - [ ] Commit Phase 10
@@ -119,3 +119,18 @@
 - Added the `search_runs` migration and focused search/scoring/orchestration
   coverage. Searching reads public listings only; sign-in and verification
   challenges remain manual.
+
+## Phase 7 delivery
+
+- Added a generic Playwright form engine that scans accessible labels and
+  supports text-like inputs, select menus, radio groups, checkboxes, textareas,
+  and resume file uploads. It matches profile data and saved Q&A exactly or
+  fuzzily, with optional AI mapping restricted to existing approved answers.
+- Sensitive questions, low-confidence matches, unmatched options, and form
+  validation failures create pending actions and pause the application. The
+  engine traverses multi-step forms, records application answers and per-step
+  screenshots/snapshots, and requires explicit human approval before submit.
+- Added application form start/resume and answer APIs, persisted form state and
+  snapshots with a schema migration, and fixture-based scanner/pause/resume
+  coverage. Generic handling only; platform-specific application handlers are
+  deferred to Phase 8.

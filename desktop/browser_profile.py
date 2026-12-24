@@ -16,6 +16,7 @@ class PersistentBrowserProfile:
         self._context: Any = None
         self._channel: str | None = None
         self._pages: dict[str, Any] = {}
+        self._application_pages: dict[int, Any] = {}
         self._closed = False
 
     def _start_playwright(self) -> Any:
@@ -108,6 +109,23 @@ class PersistentBrowserProfile:
                 self._get_context(), config, may_continue, page_limit=page_limit
             )
         )
+
+    def run_application_form(
+        self,
+        application_id: int,
+        callback: Callable[[Any], Any],
+        url: str | None = None,
+    ) -> Any:
+        def run() -> Any:
+            page = self._application_pages.get(application_id)
+            if page is None or page.is_closed():
+                page = self._get_context().new_page()
+                self._application_pages[application_id] = page
+            if url:
+                page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            return callback(page)
+
+        return self._run(run)
 
     def close(self) -> None:
         if self._closed:

@@ -3,11 +3,12 @@ import mimetypes
 import secrets
 import threading
 import uuid
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 from fastapi import (
@@ -38,6 +39,7 @@ from backend.app.db.session import engine as default_engine, get_db
 from backend.app.config import settings
 from backend.app.models import (
     Application,
+    ApplicationAnswer,
     Job,
     PendingAction,
     Profile,
@@ -59,12 +61,15 @@ from backend.app.services.resume import extract_resume_text, validate_no_fabrica
 from backend.app.services.resume_ai import ResumeAIConverter
 from backend.app.services.pdf_renderer import render_resume_pdf
 from backend.app.services.cover_letter import create_cover_letter_placeholder
+from backend.app.services.form_engine import apply_human_answer, run_form_step
 from backend.app.services.login_check import (
     ACCOUNT_PLATFORMS,
     create_login_required_action,
     get_platform,
 )
 from backend.app.schemas.api import (
+    ApplicationCreate,
+    ApplicationRead,
     HealthRead,
     JobRead,
     PendingActionCreate,
@@ -308,6 +313,226 @@ def create_app(
             query = query.where(Job.source == source)
         query = query.order_by(Job.created_at.desc()).limit(limit).offset(offset)
         return list(db.scalars(query))
+
+    @app.post(
+        "/applications",
+        response_model=ApplicationRead,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def create_application(
+        payload: ApplicationCreate,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> Application:
+        job = db.get(Job, payload.job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        application = Application(
+            job_id=job.id,
+            tracking_url=payload.tracking_url or job.job_url,
+            status="saved",
+            form_state={},
+            form_snapshots=[],
+        )
+        db.add(application)
+        db.commit()
+        db.refresh(application)
+        return application
+
+    @app.get(
+        "/applications/{application_id}",
+        response_model=ApplicationRead,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def get_application(
+        application_id: int, db: Annotated[Session, Depends(get_db)]
+    ) -> Application:
+        application = db.get(Application, application_id)
+        if application is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        return application
+
+    def _application_browser(request: Request) -> Any:
+        browser = request.app.state.browser_profile
+        if browser is None:
+            with request.app.state.browser_profile_lock:
+                browser = request.app.state.browser_profile
+                if browser is None:
+                    from desktop.browser_profile import PersistentBrowserProfile
+
+                    browser = PersistentBrowserProfile(request.app.state.data_dir / "browser-profile")
+                    request.app.state.browser_profile = browser
+        if not callable(getattr(browser, "run_application_form", None)):
+            raise HTTPException(status_code=503, detail="The configured browser cannot run application forms")
+        return browser
+
+    def _form_ai_provider() -> Any:
+        try:
+            providers = []
+            groq_key = read_secret("groq")
+            gemini_key = read_secret("gemini") or read_secret("google")
+            if groq_key:
+                providers.append(GroqProvider(groq_key))
+            if gemini_key:
+                providers.append(GeminiProvider(gemini_key))
+            return AIProviderChain(providers) if providers else None
+        except Exception:
+            return None
+
+    def _run_form_callback(
+        request: Request,
+        application_id: int,
+        callback: Any,
+        url: str | None = None,
+    ) -> dict[str, Any]:
+        browser = _application_browser(request)
+
+        def run_on_browser(page: Any) -> dict[str, Any]:
+            with Session(app_engine, autoflush=False, expire_on_commit=False) as form_db:
+                application = form_db.get(Application, application_id)
+                if application is None:
+                    raise ValueError("Application not found")
+                result = callback(form_db, application, page)
+                form_db.commit()
+                return result
+
+        try:
+            return browser.run_application_form(application_id, run_on_browser, url=url)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Application form automation failed: {exc}") from exc
+
+    @app.post(
+        "/applications/{application_id}/forms/start",
+        dependencies=[Depends(_check_api_token)],
+    )
+    async def start_application_form(
+        application_id: int,
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        application = db.get(Application, application_id)
+        if application is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        if application.form_state.get("status") == "submitted":
+            raise HTTPException(status_code=409, detail="This application form is already submitted")
+        if application.form_state.get("status") in {"running", "paused"}:
+            raise HTTPException(status_code=409, detail="Resume the paused application form instead")
+        job = db.get(Job, application.job_id) if application.job_id else None
+        url = application.tracking_url or (job.job_url if job else "")
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise HTTPException(status_code=422, detail="Application needs a valid HTTP(S) job URL")
+        application.status = "applying"
+        application.form_state = {**(application.form_state or {}), "status": "running"}
+        db.commit()
+
+        def fill(db_session: Session, current: Application, page: Any) -> dict[str, Any]:
+            return run_form_step(
+                db_session, current, page,
+                request.app.state.data_dir / "application-screenshots",
+                _form_ai_provider(),
+            )
+
+        try:
+            result = await run_in_threadpool(
+                _run_form_callback, request, application_id, fill, url
+            )
+        except HTTPException as exc:
+            application.form_state = {
+                **(application.form_state or {}),
+                "status": "failed",
+                "error": str(exc.detail)[:1000],
+            }
+            db.commit()
+            raise
+        with Session(app_engine) as form_db:
+            current = form_db.get(Application, application_id)
+            pending_id = (current.form_state or {}).get("pending_action_id") if current else None
+            action = form_db.get(PendingAction, pending_id) if pending_id else None
+            if action is not None:
+                await broadcast_pending_action("pending_action.created", action)
+        result["application_id"] = application_id
+        return result
+
+    @app.post(
+        "/applications/{application_id}/forms/resume",
+        dependencies=[Depends(_check_api_token)],
+    )
+    async def resume_application_form(
+        application_id: int,
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        application = db.get(Application, application_id)
+        if application is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        state = application.form_state or {}
+        action_id = state.get("pending_action_id")
+        if not action_id:
+            raise HTTPException(status_code=409, detail="No paused form action is available")
+        action = db.get(PendingAction, action_id)
+        if action is None:
+            raise HTTPException(status_code=404, detail="Form review action not found")
+        if action.status == "pending":
+            raise HTTPException(status_code=409, detail="Resolve the pending action before resuming")
+        response = (action.details or {}).get("response", {})
+        decision = response.get("decision")
+        if decision == "stop":
+            application.form_state = {**state, "status": "stopped"}
+            application.status = "stopped"
+            db.commit()
+            return {"application_id": application_id, "status": "stopped"}
+        if decision == "skip":
+            raise HTTPException(status_code=409, detail="The skipped form field must be answered before resuming")
+        answer = str(response.get("answer") or "")
+
+        def continue_form(db_session: Session, current: Application, page: Any) -> dict[str, Any]:
+            current_action = db_session.get(PendingAction, action_id)
+            if current_action is None:
+                raise ValueError("Form review action not found")
+            return apply_human_answer(
+                db_session, current, page, current_action, answer,
+                request.app.state.data_dir / "application-screenshots",
+                _form_ai_provider(),
+            )
+
+        result = await run_in_threadpool(_run_form_callback, request, application_id, continue_form)
+        with Session(app_engine) as form_db:
+            current = form_db.get(Application, application_id)
+            pending_id = (current.form_state or {}).get("pending_action_id") if current else None
+            next_action = form_db.get(PendingAction, pending_id) if pending_id else None
+            if next_action is not None:
+                await broadcast_pending_action("pending_action.created", next_action)
+        result["application_id"] = application_id
+        return result
+
+    @app.get(
+        "/applications/{application_id}/answers",
+        response_model=list[dict[str, Any]],
+        dependencies=[Depends(_check_api_token)],
+    )
+    def list_application_answers(
+        application_id: int, db: Annotated[Session, Depends(get_db)]
+    ) -> list[dict[str, Any]]:
+        if db.get(Application, application_id) is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        return [
+            {
+                "id": answer.id,
+                "question": answer.question,
+                "answer": answer.answer,
+                "source": answer.source,
+            }
+            for answer in db.scalars(
+                select(ApplicationAnswer)
+                .where(ApplicationAnswer.application_id == application_id)
+                .order_by(ApplicationAnswer.id)
+            )
+        ]
 
     @app.post(
         "/search-runs",

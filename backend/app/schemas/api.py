@@ -120,6 +120,26 @@ class JobRead(BaseModel):
     details: dict[str, Any]
 
 
+class ApplicationCreate(BaseModel):
+    job_id: int = Field(ge=1)
+    tracking_url: str = Field(default="", max_length=1500)
+
+
+class ApplicationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    job_id: int | None
+    status: str
+    tracking_url: str
+    notes: str
+    form_state: dict[str, Any]
+    form_snapshots: list[dict[str, Any]]
+    applied_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
 class SearchRunCreate(BaseModel):
     search_config_id: int | None = Field(default=None, ge=1)
     platform: str | None = Field(default=None, min_length=1, max_length=100)
