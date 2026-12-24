@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.app.db.base import Base
 from backend.app.main import create_app
-from backend.app.models import Job, SearchRun
+from backend.app.models import Job, RunLog, SearchRun
 from backend.app.platforms.searchers import GenericBoardSearcher, JobCandidate, SEARCHERS
 from backend.app.services.search_orchestrator import SearchOrchestrator
 from backend.app.services.search_scoring import JobScorer, dedupe_key
@@ -146,6 +146,52 @@ def test_search_orchestrator_deduplicates_scores_and_queues_by_threshold():
         assert jobs[1].match_score == 0
         assert jobs[2].job_url == ""
         assert jobs[3].company == ""
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def test_search_failure_is_saved_to_run_and_application_logs():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        run = SearchRun(
+            platforms=["generic"],
+            settings={
+                "config": {
+                    "platform": "generic",
+                    "keywords": ["engineer"],
+                    "filters": {"board_url": "https://jobs.example.test/search"},
+                }
+            },
+        )
+        db.add(run)
+        db.commit()
+        run_id = run.id
+
+    class BrokenBrowser:
+        def run_search(self, *_args, **_kwargs):
+            raise RuntimeError("Browser navigation failed")
+
+    SearchOrchestrator(
+        lambda: Session(engine, expire_on_commit=False),
+        BrokenBrowser(),
+        {"generic": CandidateSearcher([])},
+        JobScorer(),
+    ).run(run_id)
+
+    with Session(engine) as db:
+        run = db.get(SearchRun, run_id)
+        log = db.scalar(select(RunLog).where(RunLog.category == "search"))
+        assert run.status == "failed"
+        assert run.error == "Browser navigation failed"
+        assert log.details == {
+            "search_run_id": run_id,
+            "error": "Browser navigation failed",
+        }
     Base.metadata.drop_all(engine)
     engine.dispose()
 

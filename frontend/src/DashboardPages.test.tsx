@@ -61,4 +61,37 @@ describe("JobsPage search setup", () => {
     );
     expect(onSearchSettings).toHaveBeenCalledOnce();
   });
+
+  it("shows the error from the latest failed search run", async () => {
+    api.getSearchRuns.mockResolvedValue([
+      {
+        id: 12,
+        search_config_id: 1,
+        platforms: ["linkedin"],
+        status: "failed",
+        control: "run",
+        settings: {},
+        found_count: 0,
+        queued_count: 0,
+        skipped_count: 0,
+        duplicate_count: 0,
+        error: "Browser navigation failed",
+        created_at: "2026-01-01T00:00:00Z",
+        started_at: "2026-01-01T00:00:00Z",
+        finished_at: "2026-01-01T00:00:01Z",
+      },
+    ]);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <JobsPage onManualApply={vi.fn()} onSearchSettings={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Search failed: Browser navigation failed",
+    );
+  });
 });

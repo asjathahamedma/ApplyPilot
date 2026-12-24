@@ -109,6 +109,7 @@ export function JobsPage({
       && (source === "all" || job.source === source);
   }), [jobs, search, status, source]);
   const activeRun = (runsQuery.data ?? []).find((run) => ["queued", "running", "paused"].includes(run.status));
+  const latestRun = runsQuery.data?.[0];
   const enabledConfigs = useMemo(
     () => (configsQuery.data ?? []).filter((config) => config.enabled),
     [configsQuery.data],
@@ -135,6 +136,8 @@ export function JobsPage({
         </div>
       </div>
       {activeRun && <p className="mt-3 text-[10px] text-slate-500">Run #{activeRun.id} · {activeRun.status} · {activeRun.found_count} found · {activeRun.queued_count} shortlisted</p>}
+      {!activeRun && latestRun?.status === "failed" && <p role="alert" className="mt-3 rounded-lg border border-rose-100 bg-rose-50 px-3 py-2.5 text-[11px] text-rose-800">Search failed: {latestRun.error || "No error details were recorded."}</p>}
+      {!activeRun && latestRun?.status === "completed" && latestRun.found_count === 0 && <p role="status" className="mt-3 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-800">Search completed but found no jobs. Check the keywords, selected platform, and sign-in status.</p>}
       {configsQuery.isSuccess && enabledConfigs.length === 0 && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2.5"><p className="text-[11px] text-amber-800">No active search is available. Choose a platform and activate a saved search in Search settings before starting.</p><button type="button" className={button} onClick={onSearchSettings}>Open Search settings</button></div>}
       {configsQuery.isError && <p role="alert" className="mt-3 text-[11px] text-rose-600">{configsQuery.error instanceof Error ? configsQuery.error.message : "Could not load saved searches."}</p>}
       {notice && <p role="status" className="mt-3 text-[11px] text-slate-600">{notice}</p>}

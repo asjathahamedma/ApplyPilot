@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Show the latest failed search error in Jobs and write search failures to the
+  application run log, so browser startup and navigation issues are visible.
+- Show guidance when a search completes without finding jobs.
+
 ## 0.1.0 — Phase 12
 
 - Reordered first-run setup so users can configure an AI provider before

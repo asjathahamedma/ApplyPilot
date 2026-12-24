@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.app.models import Job, PendingAction, Profile, SearchConfig, SearchRun
+from backend.app.models import Job, PendingAction, Profile, RunLog, SearchConfig, SearchRun
 from backend.app.platforms.searchers import (
     BoardSearcher,
     JobCandidate,
@@ -176,9 +176,18 @@ class SearchOrchestrator:
             with self.session_factory() as db:
                 run = db.get(SearchRun, run_id)
                 if run:
+                    error_message = str(exc)[:2000]
                     run.status = "failed"
-                    run.error = str(exc)[:2000]
+                    run.error = error_message
                     run.finished_at = datetime.now(timezone.utc)
+                    db.add(
+                        RunLog(
+                            level="error",
+                            category="search",
+                            message="Job search run failed",
+                            details={"search_run_id": run_id, "error": error_message},
+                        )
+                    )
                     db.commit()
 
     @staticmethod
