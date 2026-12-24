@@ -80,7 +80,9 @@ def extract_form_fields(page: Any) -> list[dict[str, Any]]:
               el.getAttribute('id')].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim()};
           };
           return controls.map((el, index) => {
-            const type = (el.type || el.tagName).toLowerCase();
+            const type = el.tagName === 'SELECT'
+              ? 'select'
+              : (el.type || el.tagName).toLowerCase();
             const options = el.tagName === 'SELECT'
               ? [...el.options].filter(option => option.value !== '').map(option => ({
                   value: option.value, label: (option.label || option.textContent || '').trim()
