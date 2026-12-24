@@ -4,7 +4,7 @@
 |---|---|---|
 | 1. Skeleton | complete | Repository structure, SQLAlchemy/Alembic DB, FastAPI shell, desktop launcher, Vite/React dashboard |
 | 2. Profile and wizard | complete | First-run setup, profile/Q&A/resume/search APIs and screens, keyring-backed secrets |
-| 3. AI and resume parsing | pending | Provider abstraction, strict JSON, PDF parsing, tailoring-ready resume JSON |
+| 3. AI and resume parsing | complete | Provider abstraction, strict JSON, PDF parsing, tailoring-ready resume JSON |
 | 4. Browser and accounts | pending | Persistent Chrome profile, account connection/status, login detection |
 | 5. Pending actions | pending | Pause/resolve action API, WebSocket events, attention UI and notifications |
 | 6. Search and scoring | pending | Platform search orchestration, dedupe, scoring, queue |
@@ -18,7 +18,7 @@
 ## Commit checkpoints
 - [x] Commit Phase 1
 - [x] Commit Phase 2
-- [ ] Commit Phase 3
+- [x] Commit Phase 3
 - [ ] Commit Phase 4
 - [ ] Commit Phase 5
 - [ ] Commit Phase 6
@@ -57,3 +57,15 @@
   file keyring backends are rejected. Provider test buttons verify API access.
 - Account sign-in, resume parsing, job discovery, and application automation
   remain future-phase work.
+
+## Phase 3 delivery
+
+- Added a provider abstraction with Groq as primary, Gemini as fallback, retry
+  backoff, and strict Pydantic JSON validation.
+- Added PyMuPDF-first PDF text extraction with pdfplumber fallback and AI
+  conversion to a structured, tailoring-ready resume model.
+- Added authenticated resume parsing, review, PDF rendering, and
+  cover-letter placeholder endpoints using the fixed Jinja2 resume template.
+- Added unit coverage for malformed JSON, unknown fields, and no-fabrication
+  resume review. Platform automation, dashboard phases, and resume tailoring
+  generation remain future-phase work.

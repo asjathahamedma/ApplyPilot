@@ -224,7 +224,7 @@ function SettingsPage() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const apiProviders = [{ key: "openai", title: "OpenAI", note: "Model access key" }, { key: "anthropic", title: "Anthropic", note: "Claude API key" }, { key: "google", title: "Google AI", note: "Gemini API key" }];
+  const apiProviders = [{ key: "groq", title: "Groq", note: "Primary AI provider" }, { key: "gemini", title: "Google AI", note: "Gemini fallback" }, { key: "openai", title: "OpenAI", note: "Legacy model access key" }, { key: "anthropic", title: "Anthropic", note: "Legacy Claude API key" }];
   const isSaved = (key: string) => query.data?.some((secret) => secret.name === key && secret.configured) ?? false;
   async function run(key: string, test: boolean) {
     setBusy(key);

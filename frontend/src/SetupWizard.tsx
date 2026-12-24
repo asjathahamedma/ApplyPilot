@@ -55,7 +55,8 @@ const emptyProfile: Profile = {
 const providers = [
   { name: "openai", label: "OpenAI", hint: "Starts with sk-" },
   { name: "anthropic", label: "Anthropic", hint: "Claude models" },
-  { name: "google", label: "Google AI", hint: "Gemini models" },
+  { name: "groq", label: "Groq", hint: "Primary AI provider" },
+  { name: "gemini", label: "Google AI", hint: "Gemini fallback" },
 ];
 
 const inputClass =

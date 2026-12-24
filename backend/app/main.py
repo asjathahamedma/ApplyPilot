@@ -27,6 +27,11 @@ from backend.app.models import (
     Setting,
 )
 from backend.app.services.secret_store import read_secret, remove_secret, save_secret
+from backend.app.services.ai_provider import AIProviderChain, GeminiProvider, GroqProvider
+from backend.app.services.resume import extract_resume_text, validate_no_fabrication
+from backend.app.services.resume_ai import ResumeAIConverter
+from backend.app.services.pdf_renderer import render_resume_pdf
+from backend.app.services.cover_letter import create_cover_letter_placeholder
 from backend.app.schemas.api import (
     HealthRead,
     JobRead,
@@ -47,9 +52,17 @@ from backend.app.schemas.api import (
     SettingUpdate,
     StatusRead,
 )
+from backend.app.schemas.resume import (
+    CoverLetterDraft,
+    CoverLetterRequest,
+    ResumeParseResponse,
+    ResumeReviewRequest,
+    ResumeReviewResponse,
+    StructuredResume,
+)
 
-_SECRET_NAMES = {"openai", "anthropic", "google", "gmail_app_password"}
-_API_PROVIDERS = {"openai", "anthropic", "google"}
+_SECRET_NAMES = {"openai", "anthropic", "google", "groq", "gemini", "gmail_app_password"}
+_API_PROVIDERS = {"openai", "anthropic", "google", "groq", "gemini"}
 _RESUME_EXTENSIONS = {".pdf", ".doc", ".docx", ".rtf"}
 _MAX_RESUME_SIZE = 20 * 1024 * 1024
 _DEFAULT_QA = [
@@ -469,6 +482,122 @@ def create_app(
                     pass
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    @app.post(
+        "/resumes/{resume_id}/parse",
+        response_model=ResumeParseResponse,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def parse_resume(
+        resume_id: int,
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> ResumeParseResponse:
+        resume = db.get(Resume, resume_id)
+        if resume is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        file_path = Path(resume.file_path).resolve()
+        resume_root = (request.app.state.data_dir / "resumes").resolve()
+        if file_path.parent != resume_root or not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Resume file not found")
+        if file_path.suffix.lower() != ".pdf":
+            raise HTTPException(status_code=415, detail="PDF resume parsing is currently supported")
+        try:
+            text = extract_resume_text(file_path)
+        except (FileNotFoundError, ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        providers = []
+        try:
+            groq_key = read_secret("groq")
+            gemini_key = read_secret("gemini") or read_secret("google")
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Secure credential storage is unavailable") from exc
+        if groq_key:
+            providers.append(GroqProvider(groq_key))
+        if gemini_key:
+            providers.append(GeminiProvider(gemini_key))
+        if not providers:
+            raise HTTPException(status_code=503, detail="Configure Groq or Gemini before parsing")
+        try:
+            parsed = ResumeAIConverter(AIProviderChain(providers)).convert(text)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"AI resume conversion failed: {exc}") from exc
+        resume.content_text = text
+        resume.parsed_data = parsed.model_dump()
+        db.commit()
+        db.refresh(resume)
+        return ResumeParseResponse(
+            resume_id=resume.id,
+            content_text=text,
+            parsed_data=parsed,
+        )
+
+    @app.post(
+        "/resumes/{resume_id}/review",
+        response_model=ResumeReviewResponse,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def review_resume(
+        resume_id: int,
+        db: Annotated[Session, Depends(get_db)],
+        payload: ResumeReviewRequest | None = None,
+    ) -> ResumeReviewResponse:
+        payload = payload or ResumeReviewRequest()
+        tailored = db.get(Resume, resume_id)
+        if tailored is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        base = (
+            db.get(Resume, payload.base_resume_id)
+            if payload.base_resume_id is not None
+            else db.scalar(select(Resume).where(Resume.is_primary.is_(True)).limit(1))
+        )
+        if base is None:
+            raise HTTPException(status_code=404, detail="Base resume not found")
+        if not base.parsed_data:
+            raise HTTPException(status_code=409, detail="Parse the base resume before review")
+        if not tailored.parsed_data:
+            raise HTTPException(status_code=409, detail="Parse the resume before review")
+        try:
+            return validate_no_fabrication(
+                StructuredResume.model_validate(tailored.parsed_data),
+                StructuredResume.model_validate(base.parsed_data),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid structured resume: {exc}") from exc
+
+    @app.post(
+        "/resumes/{resume_id}/pdf",
+        dependencies=[Depends(_check_api_token)],
+    )
+    def render_resume_pdf_endpoint(
+        resume_id: int,
+        db: Annotated[Session, Depends(get_db)],
+    ) -> Response:
+        resume = db.get(Resume, resume_id)
+        if resume is None:
+            raise HTTPException(status_code=404, detail="Resume not found")
+        if not resume.parsed_data:
+            raise HTTPException(status_code=409, detail="Parse the resume before rendering")
+        try:
+            structured = StructuredResume.model_validate(resume.parsed_data)
+            pdf_bytes = render_resume_pdf(structured)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"PDF rendering unavailable: {exc}") from exc
+        return Response(content=pdf_bytes, media_type="application/pdf")
+
+    @app.post(
+        "/cover-letters/placeholder",
+        response_model=CoverLetterDraft,
+        dependencies=[Depends(_check_api_token)],
+    )
+    def cover_letter_placeholder(payload: CoverLetterRequest) -> CoverLetterDraft:
+        return create_cover_letter_placeholder(
+            resume_id=payload.resume_id,
+            job_title=payload.job_title,
+            company=payload.company,
+            job_description=payload.job_description,
+        )
+
     @app.get(
         "/search-configs",
         response_model=list[SearchConfigRead],
@@ -600,6 +729,12 @@ def create_app(
                 response = httpx.get(
                     "https://api.anthropic.com/v1/models",
                     headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                    timeout=10,
+                )
+            elif provider in {"groq"}:
+                response = httpx.get(
+                    "https://api.groq.com/openai/v1/models",
+                    headers={"Authorization": f"Bearer {api_key}"},
                     timeout=10,
                 )
             else:

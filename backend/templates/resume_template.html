@@ -9,6 +9,9 @@
       h1 { color: #111827; font-size: 30px; margin: 0; }
       h2 { border-bottom: 1px solid #d1d5db; font-size: 15px; letter-spacing: .08em; margin-top: 28px; text-transform: uppercase; }
       .contact, .muted { color: #6b7280; }
+      .item { margin-bottom: 14px; }
+      .item strong { display: block; }
+      ul { margin: 6px 0 0 18px; padding: 0; }
     </style>
   </head>
   <body>
@@ -19,8 +22,18 @@
     </header>
     <main>
       <section><h2>Summary</h2><p>{{ summary }}</p></section>
-      <section><h2>Experience</h2><p class="muted">Resume sections will be added in a later phase.</p></section>
-      <section><h2>Education</h2><p class="muted">Resume sections will be added in a later phase.</p></section>
+      {% if resume.experience %}
+      <section><h2>Experience</h2>{% for item in resume.experience %}
+        <div class="item"><strong>{{ item.title }}{% if item.company %} — {{ item.company }}{% endif %}</strong>
+        <span class="muted">{{ item.location }} {{ item.start_date }}{% if item.end_date %} – {{ item.end_date }}{% endif %}</span>
+        {% if item.bullets %}<ul>{% for bullet in item.bullets %}<li>{{ bullet }}</li>{% endfor %}</ul>{% endif %}</div>
+      {% endfor %}</section>{% endif %}
+      {% if resume.education %}
+      <section><h2>Education</h2>{% for item in resume.education %}
+        <div class="item"><strong>{{ item.degree }}{% if item.institution %} — {{ item.institution }}{% endif %}</strong>
+        <span class="muted">{{ item.location }} {{ item.start_date }}{% if item.end_date %} – {{ item.end_date }}{% endif %}</span></div>
+      {% endfor %}</section>{% endif %}
+      {% if resume.skills %}<section><h2>Skills</h2><p>{{ resume.skills | join(" · ") }}</p></section>{% endif %}
     </main>
   </body>
 </html>
