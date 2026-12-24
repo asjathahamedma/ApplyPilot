@@ -495,7 +495,7 @@ function App() {
           <p className="mt-6 text-center text-[10px] text-slate-400">
             Your workspace is local to this device. Take it one application at a time.
           </p>
-        </div> : page === "Jobs" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><JobsPage onManualApply={() => setPage("Manual Apply")} /></div>
+        </div>         : page === "Jobs" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><JobsPage onManualApply={() => setPage("Manual Apply")} onSearchSettings={() => setPage("Search settings")} /></div>
           : page === "Applications" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><ApplicationsPage /></div>
           : page === "Manual Apply" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><ManualApplyPage onCreated={() => setPage("Applications")} /></div>
           : page === "Needs Attention" ? <div className="mx-auto max-w-[1400px] px-5 py-8 sm:px-8 sm:py-9"><NeedsAttentionPage onReview={setActiveAction} /></div>

@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.models import PendingAction
+from backend.app.platforms.linkedin.selectors import SELECTORS as LINKEDIN_SELECTORS
 from backend.app.services.pending_actions import create_pending_action
 
 
@@ -18,17 +19,19 @@ class AccountPlatform:
     login_selectors: tuple[str, ...]
 
 
+def _linkedin_selectors(selector_name: str) -> tuple[str, ...]:
+    selectors = LINKEDIN_SELECTORS[selector_name]
+    return tuple(selector.strip() for selector in selectors.split(",") if selector.strip())
+
+
 ACCOUNT_PLATFORMS = (
     AccountPlatform(
         id="linkedin",
         name="LinkedIn",
         login_url="https://www.linkedin.com/login",
         check_url="https://www.linkedin.com/feed/",
-        authenticated_selectors=(
-            ".global-nav__me",
-            "[data-test-global-nav-link='profile']",
-        ),
-        login_selectors=("form.login__form", "#username", "a[href*='/login']"),
+        authenticated_selectors=_linkedin_selectors("authenticated"),
+        login_selectors=_linkedin_selectors("login"),
     ),
     AccountPlatform(
         id="indeed",

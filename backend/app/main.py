@@ -1563,7 +1563,8 @@ def create_app(
             platform=account.id,
             status="login_opened",
             message=f"{account.name} is open in your ApplyPilot browser profile. "
-            "Sign in manually; ApplyPilot never collects or stores your password.",
+            "Complete sign-in, then click Check sign-in. ApplyPilot never collects "
+            "or stores your password.",
         )
 
     @app.post(

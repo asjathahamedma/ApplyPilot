@@ -55,7 +55,13 @@ function EmptyState({ text }: { text: string }) {
   return <div className="py-12 text-center text-[12px] text-slate-400">{text}</div>;
 }
 
-export function JobsPage({ onManualApply }: { onManualApply: () => void }) {
+export function JobsPage({
+  onManualApply,
+  onSearchSettings,
+}: {
+  onManualApply: () => void;
+  onSearchSettings: () => void;
+}) {
   const client = useQueryClient();
   const jobsQuery = useQuery({ queryKey: ["jobs"], queryFn: getJobs });
   const configsQuery = useQuery({ queryKey: ["search-configs"], queryFn: getSearchConfigs });
@@ -103,7 +109,15 @@ export function JobsPage({ onManualApply }: { onManualApply: () => void }) {
       && (source === "all" || job.source === source);
   }), [jobs, search, status, source]);
   const activeRun = (runsQuery.data ?? []).find((run) => ["queued", "running", "paused"].includes(run.status));
-  const enabledConfigs = (configsQuery.data ?? []).filter((config) => config.enabled);
+  const enabledConfigs = useMemo(
+    () => (configsQuery.data ?? []).filter((config) => config.enabled),
+    [configsQuery.data],
+  );
+  useEffect(() => {
+    if (!configId && enabledConfigs.length === 1) {
+      setConfigId(String(enabledConfigs[0].id));
+    }
+  }, [configId, enabledConfigs]);
 
   return <div className="mx-auto max-w-[1400px]">
     <Header title="Jobs" subtitle="Search, filter, and review the opportunities you have found." action={<button className={primaryButton} onClick={onManualApply}><BriefcaseBusiness size={14} /> Manual apply</button>} />
@@ -121,6 +135,8 @@ export function JobsPage({ onManualApply }: { onManualApply: () => void }) {
         </div>
       </div>
       {activeRun && <p className="mt-3 text-[10px] text-slate-500">Run #{activeRun.id} · {activeRun.status} · {activeRun.found_count} found · {activeRun.queued_count} shortlisted</p>}
+      {configsQuery.isSuccess && enabledConfigs.length === 0 && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2.5"><p className="text-[11px] text-amber-800">No active search is available. Choose a platform and activate a saved search in Search settings before starting.</p><button type="button" className={button} onClick={onSearchSettings}>Open Search settings</button></div>}
+      {configsQuery.isError && <p role="alert" className="mt-3 text-[11px] text-rose-600">{configsQuery.error instanceof Error ? configsQuery.error.message : "Could not load saved searches."}</p>}
       {notice && <p role="status" className="mt-3 text-[11px] text-slate-600">{notice}</p>}
     </Panel>
     <Panel>

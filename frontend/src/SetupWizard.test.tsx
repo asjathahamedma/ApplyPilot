@@ -70,8 +70,12 @@ describe("mapResumeToProfile", () => {
     it("uploads a PDF, parses it after AI setup, and prefills profile fields", async () => {
       api.getProfile.mockResolvedValue(null);
       api.getQABank.mockResolvedValue([]);
+      api.getAccounts.mockResolvedValue([]);
       api.getSecretStatuses.mockResolvedValue([{ name: "groq", configured: true }]);
       api.uploadResume.mockResolvedValue({ id: 7 });
+      api.saveProfile.mockImplementation(async (profile) => ({ ...profile, id: 1 }));
+      api.createSearchConfig.mockResolvedValue({ id: 1 });
+      api.saveSetting.mockResolvedValue({});
       api.parseResume.mockResolvedValue({
         resume_id: 7,
         content_text: "Resume text",
@@ -109,6 +113,27 @@ describe("mapResumeToProfile", () => {
       expect(screen.getByDisplayValue("Taylor Example")).toBeTruthy();
       expect(screen.getByDisplayValue("taylor@example.com")).toBeTruthy();
       expect(screen.getByDisplayValue("Software Engineer")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      await screen.findByText("Step 4 of 6");
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      await screen.findByText("Step 5 of 6");
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      await screen.findByText("Step 6 of 6");
+      fireEvent.change(screen.getByPlaceholderText("e.g. product designer, UX research"), {
+        target: { value: "Software Engineer" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+
+      await waitFor(() =>
+        expect(api.createSearchConfig).toHaveBeenCalledWith(
+          expect.objectContaining({
+            enabled: true,
+            platform: "linkedin",
+            keywords: ["Software Engineer"],
+          }),
+        ),
+      );
     });
   });
 

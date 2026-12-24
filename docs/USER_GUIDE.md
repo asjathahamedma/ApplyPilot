@@ -25,16 +25,19 @@ Open **Accounts** and choose a platform to sign in in the dedicated visible
 browser. This profile is separate from your everyday Chrome profile. Sign in
 there once; later searches reuse the saved ApplyPilot browser profile. Signing in
 to your everyday Chrome window does not share its session. Complete login and
-any verification yourself. ApplyPilot does not ask for or store platform
-passwords. Do not use the dedicated profile for unrelated browsing.
+any verification yourself, then click **Check sign-in** in ApplyPilot. A
+successful sign-in is confirmed in the account status. ApplyPilot does not ask
+for or store platform passwords. Do not use the dedicated profile for unrelated
+browsing.
 
 ## Search and review jobs
 
-From **Jobs**, start a search using the saved configuration. Results include
-the source, score, and scoring reasons. Adjust the search configuration if
-results are too broad or narrow. Use filters to exclude unwanted terms. Search
-is limited to public job listings; verification challenges pause the run for
-manual review.
+In **Search settings**, choose a site, enter role keywords, and mark the search
+active. Then open **Jobs**, select that saved search, and press **Start**.
+Results include the source, score, and scoring reasons. Adjust the search
+configuration if results are too broad or narrow. Use filters to exclude
+unwanted terms. Search is limited to public job listings; verification
+challenges pause the run for manual review.
 
 You can queue an appropriate result or create an application manually. Search
 does not apply to jobs automatically.

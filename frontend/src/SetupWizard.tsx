@@ -111,6 +111,7 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [keyword, setKeyword] = useState("");
   const [location, setLocation] = useState("");
+  const [platform, setPlatform] = useState("linkedin");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [providerResult, setProviderResult] = useState<Record<string, string>>({});
@@ -199,10 +200,15 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
         await queryClient.invalidateQueries({ queryKey: ["secrets"] });
       }
       if (step === 5) {
+        if (!keyword.trim()) {
+          setError("Enter at least one role keyword to create your first search.");
+          setBusy(false);
+          return;
+        }
         await createSearchConfig({
           name: keyword.trim() ? `${keyword.trim()} search` : "My first search",
-          enabled: false,
-          platform: "manual",
+          enabled: true,
+          platform,
           keywords: keyword.split(",").map((part) => part.trim()).filter(Boolean),
           locations: location.split(",").map((part) => part.trim()).filter(Boolean),
           job_titles: [],
@@ -360,8 +366,9 @@ function SetupWizard({ onComplete }: { onComplete: () => void }) {
 
               {step === 5 && (
                 <div>
-                  <p className="mb-5 text-[13px] leading-relaxed text-slate-500">Tell us the kind of roles you’re interested in. This saves your first search preferences; job discovery will be available in a later update.</p>
+                  <p className="mb-5 text-[13px] leading-relaxed text-slate-500">Choose a job site and the roles you want to find. This creates an active saved search; nothing starts until you press Start on the Jobs page.</p>
                   <div className="space-y-4">
+                    <label className={labelClass}>Job site<select className={inputClass} value={platform} onChange={(event) => setPlatform(event.target.value)}><option value="linkedin">LinkedIn</option><option value="indeed">Indeed</option><option value="glassdoor">Glassdoor</option><option value="reed">Reed</option><option value="topjobs_lk">TopJobs.lk</option></select></label>
                     <label className={labelClass}>Role keywords <input className={inputClass} value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder="e.g. product designer, UX research" /><span className="mt-1 block text-[10px] font-normal text-slate-400">Separate multiple keywords with commas.</span></label>
                     <label className={labelClass}>Preferred locations <input className={inputClass} value={location} onChange={(event) => setLocation(event.target.value)} placeholder="e.g. New York, Remote" /><span className="mt-1 block text-[10px] font-normal text-slate-400">You can add more locations later.</span></label>
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="text-[11px] font-semibold">Your search is saved as a draft</p><p className="mt-1 text-[10px] leading-relaxed text-slate-500">No accounts will be accessed and no applications will be sent. You stay in control.</p></div>

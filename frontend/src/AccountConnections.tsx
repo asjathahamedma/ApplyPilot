@@ -14,7 +14,7 @@ const statusLabel: Record<Account["status"], string> = {
   connected: "Connected",
   login_required: "Sign-in needed",
   verification_required: "Verification needed",
-  unknown: "Check sign-in",
+  unknown: "Sign-in not confirmed",
 };
 
 export default function AccountConnections() {
@@ -54,9 +54,9 @@ export default function AccountConnections() {
         <ShieldCheck size={17} className="mt-0.5 shrink-0 text-accent" />
         <p className="text-[11px] leading-relaxed text-slate-600">
           Sign in yourself in ApplyPilot’s persistent Chrome profile (Edge is used if Chrome
-          is unavailable). ApplyPilot never asks for or stores account passwords, and it does
-          not bypass CAPTCHA or other verification. The browser profile keeps your site
-          sessions on this device.
+          is unavailable), then click Check sign-in. Searches reuse this same profile.
+          ApplyPilot never asks for or stores account passwords, and it does not bypass
+          CAPTCHA or other verification.
         </p>
       </div>
       {query.isLoading ? (
@@ -86,6 +86,11 @@ export default function AccountConnections() {
               {account.checked_at && (
                 <p className="mt-1 text-[9px] text-slate-400">
                   Checked {new Date(account.checked_at).toLocaleString()}
+                </p>
+              )}
+              {account.message && (
+                <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
+                  {account.message}
                 </p>
               )}
               <div className="mt-3 flex flex-wrap gap-2">

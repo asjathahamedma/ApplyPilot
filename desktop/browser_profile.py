@@ -93,6 +93,7 @@ class PersistentBrowserProfile:
         def check_page() -> str:
             page = self._get_page(platform)
             page.goto(platform.check_url, wait_until="domcontentloaded", timeout=30_000)
+            page.wait_for_timeout(1500)
             return login_check(platform.id, page)
 
         return self._run(check_page)

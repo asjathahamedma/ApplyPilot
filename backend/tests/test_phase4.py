@@ -134,6 +134,7 @@ class FakePage:
     ("selectors", "url", "expected"),
     [
         ((".global-nav__me",), "https://www.linkedin.com/feed/", "connected"),
+        (("button[aria-label*='Me']",), "https://www.linkedin.com/feed/", "connected"),
         (("#username",), "https://www.linkedin.com/login", "login_required"),
         (("[data-sitekey]",), "https://www.linkedin.com/checkpoint", "verification_required"),
         ((), "https://www.linkedin.com/feed/", "unknown"),

@@ -8,7 +8,7 @@ SELECTORS = {
     "description": ".jobs-description__content, #job-details",
     "next": "button[aria-label*='Next'], a[aria-label*='Next']",
     "login": "form.login__form, #username, a[href*='/login']",
-    "authenticated": ".global-nav__me, [data-test-global-nav-link='profile']",
+    "authenticated": ".global-nav__me, [data-test-global-nav-link='profile'], button[aria-label*='Me'], button[aria-label*='View profile'], [data-view-name='identity-profile'], a[href*='/in/'][data-test-app-aware-link]",
     "captcha": "iframe[src*='captcha'], [data-sitekey], [id*='captcha' i]",
     "verification": "form[action*='checkpoint'], [data-test-id*='checkpoint']",
     "apply_button": "button.jobs-apply-button, button[aria-label*='Easy Apply'], a.jobs-apply-button",
